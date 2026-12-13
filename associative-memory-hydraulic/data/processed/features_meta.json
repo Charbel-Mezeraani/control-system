@@ -1,0 +1,33 @@
+{
+  "cycles": 2205,
+  "features": 28,
+  "samples_per_cycle": {
+    "PS1": 6000,
+    "PS2": 6000,
+    "PS3": 6000,
+    "PS4": 6000,
+    "PS5": 6000,
+    "PS6": 6000,
+    "EPS1": 6000,
+    "FS1": 600,
+    "FS2": 600,
+    "TS1": 60,
+    "TS2": 60,
+    "TS3": 60,
+    "TS4": 60,
+    "VS1": 60
+  },
+  "features_sha256": "b0b10a2a8751a129f98bd11da16938c56a835448eafdf79c403a1833171fceb7",
+  "profile_columns": [
+    "cooler",
+    "valve",
+    "pump",
+    "accumulator",
+    "stable"
+  ],
+  "pump_counts": {
+    "0": 1221,
+    "1": 492,
+    "2": 492
+  }
+}
