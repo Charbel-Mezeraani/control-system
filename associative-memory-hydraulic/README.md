@@ -7,6 +7,10 @@ measured hydraulic test rig (UCI "Condition monitoring of hydraulic systems", 2,
 **The missing and noisy readings are simulated** on clean held-out cycles; the dataset has no naturally missing values. This is sensor-validation research on one laboratory rig,
 not a controller and not a claim about deployed reliability.
 
+## Current project status
+
+The code, report and slides are substantial drafts, but the deliverables need the corrections in [PROJECT_STATUS_AND_NEXT_STEPS.md](PROJECT_STATUS_AND_NEXT_STEPS.md) before submission. The [full course-focused strategy](PROJECT_MASTER_PLAN.md) is the dated original plan; its initial statement that no code exists is historical.
+
 ## What is here
 
 | Path | Contents |
@@ -53,7 +57,7 @@ Everything is repeated over 5 seeds.
 - Simulated faults on clean cycles; one rig; features are cycle means and standard deviations, not raw signals.
 - The stored keys are very similar (largest cosine 0.99, condition number about 5e13), which is part of what the project studies.
 - 5 seeds describe consistency; they are not a significance test. Random cycle splits can put very similar operating conditions in train and test; the grouped split tests this.
-- The course Chapter 2 PDF was not available to us. The verified course exercise is Exercice 4 of the autumn 2021 final exam (pseudo-inverse memory), written by the professor.
+- Professor Kanaan's Chapter 2 PDF is available in the course files. The current verification uses Exercice 4 from the autumn 2021 final; the report and slides still need an exercise taken directly from Chapter 2 and removal of their outdated statement that the PDF was unavailable.
 
 ## Use of AI assistance
 
