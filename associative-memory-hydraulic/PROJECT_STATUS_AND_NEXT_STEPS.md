@@ -2,6 +2,42 @@
 
 **Reviewed 15 December 2026** against the shared repository's `main` commit `d3584ef` and our [original course-focused strategy](PROJECT_MASTER_PLAN.md). This is a work plan for Loutchiana and Charbel, **not the professor's rubric or a promised mark**. The professor has not supplied detailed grading instructions; code, report and presentation are expected.
 
+## Update after the local correction pass (uncommitted, not pushed)
+
+A local pass fixed the "must finish" items below and reran everything on the real UCI archive (zip SHA-256 matched; `features_meta.json` reproduced byte-for-byte; Python 3.12.10, NumPy 2.5.5, pandas 3.1.2, scikit-learn 1.10.0). The review table above describes the repository *before* this pass; where they disagree, this section is newer. Checkbox state of the list below:
+
+| Item | Status |
+| --- | --- |
+| `tune_lambda` identical validation cues for every candidate | **Done.** Cues/masks are built once (`Setup.validation_cues`). The new test fails on the old code and passes now. **No reported number changed**: λ = 0.1 is selected in every run under both procedures. The fix matters for validity, not for the table. |
+| Pseudo-inverse failure explanation | **Done.** Amplification claim removed. `AA⁺` is an orthogonal projector (tested). PS4 failure: ‖output‖ 16.9 < ‖cue‖ 20.5; removing the rounding direction does not fix it (2.16 vs 2.13); the cycle is atypical (norm 20.5, median 4.5); the cause is **not isolated** and the text says so. |
+| Chapter 2 "unavailable" claim | **Done.** Report, slides, README and `verify.py` now cite the course PDF (slides 3–18). Exercise 3 (slides 17–18) is reproduced and checked against the printed solution. Exercise 1 (slide 15) has **no printed solution**: our computation, to be re-derived by hand. Slide 18 prints 0.8945 for the first response entry because it multiplies its rounded matrix; exact arithmetic gives 0.8943. |
+| Numerical residual and 2,000-epoch convergence | **Done, with a correction to this document's own explanation** (see "New finding"). |
+| "Frozen before testing" / "test used once" | **Done.** Replaced by "fixed, documented protocol, not a pre-registration" in `config.json`, report, slides, README. |
+| Reproduce, test, regenerate, check numbers | **Done locally.** 43 tests pass; two full `run_all.py` runs give byte-identical `summary.csv`, `paired.csv`, `raw_records.csv` and `svd_cutoff.csv` (`results.json` differs only by its timing field); DOCX/PPTX rebuilt, rendered and scanned for stale phrases; all 12 main-table entries match `summary.csv`. The previous run used NumPy 2.3.5; headline errors agree within 0.1%. |
+| Placeholders (names, contributions, AI statement, date) | **Not done on purpose.** Only the authors can fill these truthfully. Builders print "NOT FINAL" until they are replaced. |
+
+### New finding that changes two statements above
+
+The nine stored signatures are **linearly dependent by construction**: the scaler is fitted on training cycles, each stored signature is a k-means cluster mean, so the cluster-size-weighted sum of the signatures is 0 (relative residual about 2e-14, in all 10 runs). The numerical rank is 8, not 9; `numpy` reports 9 because the smallest singular value (2.1e-14 of the largest) is only about 3x above its default threshold. Consequences:
+
+- `cond(A) ≈ 4.7e13` is a rounding artifact, not a property of the data. The doc's earlier "condition number" explanations are withdrawn.
+- The plain `np.linalg.pinv` keeps one spurious direction (norm 1.00). That is the whole "distance 1.003" of error correction from `B A⁺`: it is **not** slow convergence caused by the condition number. Against the pseudo-inverse of the genuine rank 8, error correction is at 5.5e-3 after 2,000 epochs (η = 0.5, training error 3.8e-4, limit reached) and converges (error < 1e-10, epoch 1,960, distance 9e-10) with η = 1.
+- Error correction's small edge over the plain pseudo-inverse (0.534 vs 0.561) is nearly all explained by that spurious direction: the rank-8 pseudo-inverse scores 0.536. "Stopping early acts as regularization" is **not** supported and was removed.
+- The computed clean-key residual of the plain pseudo-inverse is 8.8e-4 for seed 0 (7.3e-4 in the earlier run); it is 5e-14 with the genuine rank.
+
+### Singular-value cutoff experiment (our numerical variation; assessed as worth keeping)
+
+Plain `B A⁺` stays the chapter baseline in every table. Keeping only the r largest singular values, with r chosen on validation cycles using the same shared cues as λ (hidden-feature RMSE, one sensor hidden, test cycles, 5 seeds): plain 0.561 → rank 8 (rounding direction removed) 0.536 → validation-chosen rank (4, 6, 5, 4, 4) **0.490 ± 0.097**. It beats the plain pseudo-inverse in 5/5 seeds and the nearest signature (0.505) in 4/5, but not the mask-aware ridge (0.461, 0/5). It is explainable in one slide, adds no architecture, and is labelled as ours. `results/svd_cutoff.csv`, report §3.9, slide 14.
+
+### Main metrics now (test cycles, standardized units, mean over 5 seeds)
+
+| Hidden-feature RMSE | zero fill | nearest | correlation | pseudo-inverse | error correction | mask-aware ridge (ours) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 sensor hidden | 0.976 | 0.505 | 2.248 | 0.561 | 0.534 | 0.461 |
+| 2 sensors hidden | 0.976 | 0.506 | 2.037 | 0.586 | 0.558 | 0.465 |
+
+Whole-vector RMSE with nothing hidden: pseudo-inverse 0.293 vs nearest signature 0.490.
+
 ## Decision: which folder is the project?
 
 Submit and develop **`associative-memory-hydraulic/`**. It directly implements the Chapter 2 linear associative memories and the measured hydraulic-sensor experiment agreed in our plan. The separate root folder `memory neural networks/` contains an unfinished Duffing oscillator/PID project whose plan proposes LSTM/GRU and control; it is a different research question and should **not** be mixed into this report or presentation. Keep it separate until both students and the professor explicitly choose a change of topic.
@@ -70,3 +106,23 @@ No mark can be guaranteed without the professor's rubric and the quality of the 
 ## Sources used in this review
 
 Our dated [full research and grade strategy](PROJECT_MASTER_PLAN.md); Professor Kanaan, *Neural Networks, Chapter 2*, supplied course PDF, slides 3–18; [UCI hydraulic systems dataset](https://archive.ics.uci.edu/dataset/447/condition%2Bmonitoring%2Bof%2Bhydraulic%2Bsystems); repository `main` commit `d3584ef` and the code/results paths named above. This review inspected source and saved result tables, and ran the 14 numerical checks locally. It did not verify the rendered DOCX/PPTX or independently rerun the full UCI experiment.
+
+
+## QA status after the second local pass (16 December 2026, uncommitted, not pushed)
+
+One source tree, regenerated in the pinned environment of `requirements-tested.txt` (NumPy 2.4.6, pandas 2.3.3, scikit-learn 1.7.2): 61 tests pass; `summary.csv` reproduces the previously committed file exactly. Design of the two added experiments: `EXPERIMENT_PLAN.md`.
+
+| Audit item | Status |
+| --- | --- |
+| Exercise 3 error interpretation | **Fixed.** Total 0.2883 = cross-talk without noise 0.2581 + noise effect 0.0344; the noise itself grows 1.27x (code, tests, Fig. 3, report, slide 5). Not yet compared with the original PDF: set `course_pdf_exercises_checked` in `project_meta.json` once done. |
+| Three numerical cutoffs | **Fixed.** plain `pinv` 1e-15 (sigma_min is 21x above), `matrix_rank` 6.2e-15 (3.4x above), our diagnostic 1e-10; code constants, facts, Fig. 13, report, slides, tests. Dependence weights corrected to n_j‖P_j‖ with the k-means caveat. |
+| Learning rate, "exact only", QR wording | **Fixed.** `error_correction_memory` refuses eta‖a‖² ≥ 2; correlation-memory and pseudo-inverse conditions qualified; QR helper documented. |
+| Grouped, PS4, best-method claims | **Fixed.** Grouped claims use means, per-seed counts and the paired spread (plain pinv beats nearest in 1/5 and 0/5 seeds); PS4 count labelled seed 0 only; pump-state explanation is a hypothesis; whole-vector claims replaced by the measured comparisons (0.000 for copying the clean cue; 0.367/0.369/0.373 with two hidden; 0.518 vs 0.519 at sigma 1). |
+| Figures | **Fixed.** Axes contain every curve, signed Gram scale, honest legends, descriptive-scope labels, repeating table headers, larger figures on slides. |
+| Authorship, references | **Open on purpose** for names, date, contributions, AI statement (`project_meta.json`). Reference corrected: three authors for the I2MTC measurement paper, Helwig and Schütze for the SENSOR 2015 sensor-fault paper. |
+| Reproducibility | **Done.** `requirements-tested.txt`, `mkdir -p data/raw` in the README, the untracked generated assets are listed (not committed), cohort-reuse wording corrected in `config.json`, report and README. `python -I` needs the packages in the active environment, not the user site. |
+| Added: accept/flag gate | Accepted error below flagged and random-subset error in every seed, both splits, 1 and 2 hidden sensors, four estimators; weak per-case ranking; PS4 almost no separation; PS4 failure case flagged. Report 3.10, slides 18-19. |
+| Added: nine real training cycles | Rank 9 and condition number 22 to 46, recovery and gate essentially unchanged (ridge slightly worse). Report 3.11, slide 20. |
+| Added: offline demo | `python -I demo/offline_demo.py`; static fallback `results/demo_transcript_*.txt` and `fig18`/`fig19`. Report 3.12, slide 21. |
+
+Still to do together: fill `project_meta.json`, rebuild both documents, compare Exercise 3 with the original PDF, check the exports in the Office viewer used for the defense (only LibreOffice was used here), confirm deadline, format, duration and AI rules, rehearse.

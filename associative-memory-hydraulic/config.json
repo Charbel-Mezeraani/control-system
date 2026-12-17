@@ -1,6 +1,6 @@
 {
   "title": "Associative Memory for Recovering Missing Hydraulic Sensor Readings",
-  "frozen_note": "Frozen before any test-set evaluation. Choices that depend on data (the mask-aware ridge lambda) are made on validation cycles only. Nothing below is changed after seeing test results.",
+  "protocol_note": "Fixed configuration for the reported runs. It is NOT a pre-registration: the repository history cannot show that the main settings (q, eta, the noise levels) were chosen before the test cycles were first looked at. Within one seed and split type every sweep (q, similarity, noise, rank, key choice) reuses the same test cohort, and the failure case is picked from test outcomes, so those sweeps are descriptive. Test cohorts differ between seeds and between ordinary and grouped splits. Settings that depend on data (the mask-aware ridge lambda, the truncated pseudo-inverse rank, the accept/flag threshold) are chosen on validation cycles only. The accept/flag and key-choice experiments were specified in EXPERIMENT_PLAN.md before their scores existed, but they run on already-used test cohorts and are exploratory.",
   "dataset": "UCI Condition monitoring of hydraulic systems (id 447), 2205 cycles",
   "sensors": ["PS1", "PS2", "PS3", "PS4", "PS5", "PS6", "EPS1", "FS1", "FS2", "TS1", "TS2", "TS3", "TS4", "VS1"],
   "excluded_virtual_sensors": ["CE", "CP", "SE"],
@@ -16,5 +16,19 @@
   "noise_levels": [0.0, 0.25, 0.5, 1.0],
   "q_sweep_k_per_state": [1, 2, 3, 5, 8],
   "similarity_blend": [0.0, 0.5, 0.8, 0.95],
-  "ridge_lambda_grid": [0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+  "ridge_lambda_grid": [0.0001, 0.001, 0.01, 0.1, 1.0, 10.0],
+  "pinv_rank_grid": [8, 7, 6, 5, 4, 3, 2],
+  "gate": {
+    "score": "root-mean-square distance over the observed features between the cue and its nearest stored pattern",
+    "target_accept_fraction": 0.8,
+    "calibration": "validation cycles, one hidden sensor (all 14 masks), no noise; one threshold per seed and split type",
+    "conditions": [[1, 0.0], [2, 0.0], [1, 0.5]],
+    "bad_case_rmse": 1.0,
+    "random_draws": 200,
+    "coverage_grid": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+  },
+  "key_ablation": {
+    "keys": ["centroid", "real_cycle"],
+    "real_cycle_rule": "for each centroid in column order, the nearest not-yet-used training cycle of the same pump state (Euclidean distance in the 28 standardized features)"
+  }
 }

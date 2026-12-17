@@ -1,0 +1,45 @@
+OFFLINE CASE  seed 0, ordinary split, test cycle 0  (ps4 failure)
+====================================================================================================
+1. The measured cycle and the simulated outage
+   Sensor PS4 is declared MISSING: its two features PS4_mean, PS4_std are hidden (set to the training mean, 0).
+   The other 13 sensors (26 features) are observed. Missing sensors are simulated; this cycle was measured.
+
+2. Stored patterns: 9 k-means centroids (main experiments)
+   numerical rank 8 of 9, smallest singular value / largest = 2.1e-14, mean |cosine| between keys 0.47, largest 0.99
+   cross-talk: the correlation memory misses the stored keys by 8.71 (Frobenius); the pseudo-inverse by 7.3e-04
+
+3. The SAME damaged cue goes through every method (true hidden values, then each estimate and its error)
+   true hidden values: PS4_mean = -0.59, PS4_std = -0.28
+   zero fill (training mean)              estimate (+0.00, +0.00)   hidden-feature RMSE 0.46
+   nearest stored pattern                 estimate (-0.59, -0.23)   hidden-feature RMSE 0.04
+   correlation memory  B A^T              estimate (-4.12, -0.55)   hidden-feature RMSE 2.51
+   pseudo-inverse memory  B A^+           estimate (-0.01, +2.67)   hidden-feature RMSE 2.13
+   error-correction memory                estimate (+0.00, +2.72)   hidden-feature RMSE 2.16
+   mask-aware ridge (our extension)       estimate (-1.83, +1.21)   hidden-feature RMSE 1.37
+
+4. The gate (needs no hidden value): distance of the OBSERVED cue to its nearest stored pattern
+   score 3.984   threshold (chosen on validation cycles) 0.464   nearest stored pattern: #0
+   -> FLAG: the estimate is NOT offered; ask another source or an operator
+   about 99.8% of the one-sensor test cases of this run have a smaller score than this case
+
+2. Stored patterns: 9 real training cycles (key-choice comparison)
+   numerical rank 9 of 9, smallest singular value / largest = 3.6e-02, mean |cosine| between keys 0.43, largest 0.99
+   cross-talk: the correlation memory misses the stored keys by 7.68 (Frobenius); the pseudo-inverse by 4.7e-15
+
+3. The SAME damaged cue goes through every method (true hidden values, then each estimate and its error)
+   true hidden values: PS4_mean = -0.59, PS4_std = -0.28
+   zero fill (training mean)              estimate (+0.00, +0.00)   hidden-feature RMSE 0.46
+   nearest stored pattern                 estimate (-0.59, -0.28)   hidden-feature RMSE 0.00
+   correlation memory  B A^T              estimate (-4.70, -1.10)   hidden-feature RMSE 2.96
+   pseudo-inverse memory  B A^+           estimate (+0.94, +2.84)   hidden-feature RMSE 2.46
+   error-correction memory                estimate (+0.94, +2.84)   hidden-feature RMSE 2.46
+   mask-aware ridge (our extension)       estimate (-2.60, +1.08)   hidden-feature RMSE 1.72
+
+4. The gate (needs no hidden value): distance of the OBSERVED cue to its nearest stored pattern
+   score 3.939   threshold (chosen on validation cycles) 0.431   nearest stored pattern: #6
+   -> FLAG: the estimate is NOT offered; ask another source or an operator
+   about 99.7% of the one-sensor test cases of this run have a smaller score than this case
+
+5. What this does and does not show
+   An accepted estimate is only 'less likely to be wrong' (accepted pseudo-inverse cases still exceed an error of 1 about 4% of the time); a flag does not repair the estimate.
+   The supervisory system that would use the label is a proposed interface, not a tested controller. This is one illustrative case, not evidence.

@@ -1,6 +1,6 @@
 """Experiments: recovering simulated missing or noisy sensor readings with the chapter's linear associative memories, against honest baselines.
 
-Protocol (frozen in config.json before any test evaluation):
+Protocol (fixed in config.json; see the note there: the repository history cannot show whether it was fixed before the test cycles were first looked at):
   * cycles are split into train / validation / test BEFORE scaling; the scaler and the stored signatures use training cycles only;
   * the stored signatures are k-means centroids of the standardized training cycles of each pump state (q = k_per_state x pump states); A = unit-length columns, B = A;
   * on held-out cycles, a hidden sensor hides BOTH its mean and its standard deviation; the fixed-matrix methods receive 0 for hidden features (the training mean);
@@ -16,8 +16,9 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from data import Standardizer, corrupt, feature_indices, split_grouped, split_random, stored_signatures
-from memory import (correlation_memory, error_correction_memory, gram, masked_ridge_recall, mean_abs_similarity, pseudo_inverse_memory, unit_columns)
+from data import Standardizer, corrupt, feature_indices, nearest_training_cycles, split_grouped, split_random, stored_signatures
+from memory import (EXACT_SPAN_RTOL, PINV_DEFAULT_RCOND, correlation_memory, error_correction_memory, gram, masked_ridge_recall, matrix_rank_default_rtol, mean_abs_similarity, numerical_rank,
+                    pseudo_inverse_memory, unit_columns)
 
 METHODS = ["zero_fill", "nearest_prototype", "correlation", "pseudo_inverse", "error_correction", "masked_ridge"]
 LABELS = {"zero_fill": "Zero fill (training mean)", "nearest_prototype": "Nearest stored signature", "correlation": "Correlation memory B A^T", "pseudo_inverse": "Pseudo-inverse memory B A^+",
@@ -27,8 +28,10 @@ LABELS = {"zero_fill": "Zero fill (training mean)", "nearest_prototype": "Neares
 class Setup:
     """One seed, one split type, one number of stored signatures: everything fitted on training cycles only."""
 
-    def __init__(self, feats: dict, cfg: dict, seed: int, split: str = "random", k_per_state: int | None = None, blend: float = 0.0):
-        self.feats, self.cfg, self.seed = feats, cfg, seed
+    def __init__(self, feats: dict, cfg: dict, seed: int, split: str = "random", k_per_state: int | None = None, blend: float = 0.0, keys: str = "centroid"):
+        """keys='centroid' (the main experiments): the stored signatures are k-means centroids of the training cycles of each pump state.
+        keys='real_cycle' (key-choice comparison only): each centroid is replaced by the nearest unused real TRAINING cycle of the same pump state (data.nearest_training_cycles)."""
+        self.feats, self.cfg, self.seed, self.keys = feats, cfg, seed, keys
         X, prof = feats["X"], feats["profile"]
         self.names, self.sensors = feats["names"], feats["sensors"]
         ratios = tuple(cfg["split_ratios"])
@@ -37,8 +40,13 @@ class Setup:
         self.Z = {part: self.scaler.transform(X[ix]) for part, ix in self.idx.items()}
         self.pump = {part: prof[ix, 2] for part, ix in self.idx.items()}
         k = cfg["k_per_state"] if k_per_state is None else k_per_state
-        P, self.state = stored_signatures(self.Z["train"], self.pump["train"], k, seed)
-        if blend > 0:                                            # controlled similarity: pull every stored signature towards the common mean
+        P, self.state, self.sizes = stored_signatures(self.Z["train"], self.pump["train"], k, seed)
+        self.key_rows = None                                     # rows of Z['train'] used as stored keys (real-cycle keys only)
+        if keys == "real_cycle":
+            P, self.key_rows = nearest_training_cycles(self.Z["train"], self.pump["train"], P, self.state)
+        elif keys != "centroid":
+            raise ValueError("keys must be 'centroid' or 'real_cycle'")
+        if blend > 0:                                           # controlled similarity: pull every stored signature towards the common mean
             P = P * (1 - blend) + blend * P.mean(axis=1, keepdims=True)
         self.P = P                                               # pre-normalization signatures (nearest-signature baseline)
         self.A = unit_columns(P)                                 # stored keys, unit length
@@ -47,14 +55,29 @@ class Setup:
         self.M_ec, self.ec_history = error_correction_memory(self.A, self.A, eta=cfg["eta"], max_epochs=cfg["max_epochs"], tol=cfg["tol"])
         self.lam = None
         self.p, self.q = self.A.shape
+        self._val_cues = None
 
     def facts(self) -> dict:
         s = np.linalg.svd(self.A, compute_uv=False)
+        rel = s / s[0]
+        mr_cut = matrix_rank_default_rtol(self.A.shape)                             # numpy.linalg.matrix_rank's default relative tolerance, max(p, q) * eps (about 6.2e-15)
+        M_span = pseudo_inverse_memory(self.A, self.A, rank=numerical_rank(self.A))
+        G = gram(self.A)
+        off = G[~np.eye(self.q, dtype=bool)]
         return {"p": self.p, "q": self.q, "rank_A": int(np.linalg.matrix_rank(self.A)), "cond_A": float(s[0] / s[-1]), "mean_abs_similarity": mean_abs_similarity(self.A),
-                "max_abs_similarity": float(np.abs(gram(self.A) - np.eye(self.q)).max()),
+                "mean_signed_similarity": float(off.mean()), "min_signed_similarity": float(off.min()),
+                "max_abs_similarity": float(np.abs(G - np.eye(self.q)).max()),
                 "stored_key_recall_error": {"correlation": float(np.linalg.norm(self.M_corr @ self.A - self.A)), "pseudo_inverse": float(np.linalg.norm(self.M_pinv @ self.A - self.A)),
-                                            "error_correction": float(np.linalg.norm(self.M_ec @ self.A - self.A))},
+                                            "pseudo_inverse_numerical_rank": float(np.linalg.norm(M_span @ self.A - self.A)), "error_correction": float(np.linalg.norm(self.M_ec @ self.A - self.A))},
                 "ec_epochs": int(self.ec_history[-1, 0]), "ec_final_training_error": float(self.ec_history[-1, 1]),
+                "ec_distance_to_pinv": float(self.ec_history[-1, 2]), "ec_distance_to_pinv_numerical_rank": float(self.ec_history[-1, 3]),
+                # numerical structure of the stored keys: they are dependent by construction (see data.stored_signatures), so "rank q" is decided by rounding noise
+                # the three cutoffs, all relative to sigma_1: plain numpy pinv (rcond 1e-15), matrix_rank's default (max(p,q) eps), our diagnostic tolerance (1e-10)
+                "sigma_rel": [float(x) for x in rel], "pinv_rcond": PINV_DEFAULT_RCOND, "matrix_rank_rtol": mr_cut, "diagnostic_rtol": EXACT_SPAN_RTOL,
+                "sigma_min_over_pinv_rcond": float(rel[-1] / PINV_DEFAULT_RCOND), "sigma_min_over_matrix_rank_rtol": float(rel[-1] / mr_cut),
+                "pinv_keeps": int(np.sum(rel > PINV_DEFAULT_RCOND)), "matrix_rank_keeps": int(np.sum(rel > mr_cut)), "numerical_rank": numerical_rank(self.A),
+                "dependence_residual": float(np.linalg.norm(self.P @ self.sizes) / np.sum(self.sizes * np.linalg.norm(self.P, axis=0))), "cluster_sizes": [int(x) for x in self.sizes],
+                "singleton_clusters": int(np.sum(self.sizes == 1)), "pinv_spurious_direction_norm": float(np.linalg.norm(self.M_pinv - M_span, 2)),
                 "counts": {k: int(len(v)) for k, v in self.idx.items()}}
 
     def reconstruct(self, Zc: np.ndarray, hidden: np.ndarray, sigma: float, rng, methods=METHODS) -> dict:
@@ -74,23 +97,43 @@ class Setup:
     def patterns(self, k: int):
         return [() ] if k == 0 else list(itertools.combinations(self.sensors, k))
 
-    def tune_lambda(self) -> float:
-        """Mask-aware ridge lambda: chosen on VALIDATION cycles only, over one- and two-sensor faults at noise 0 and 0.5."""
-        rng = np.random.default_rng(self.seed + 1000)
-        best, best_err = None, np.inf
-        for lam in self.cfg["ridge_lambda_grid"]:
-            self.lam = lam
-            err = []
+    def validation_cues(self) -> list:
+        """The tuning set shared by EVERY candidate setting (lambda, singular-value cutoff): one- and two-sensor faults at noise 0 and 0.5 on VALIDATION cycles.
+        Built once and cached, so each candidate is scored on identical noisy cues and identical hidden-sensor masks. Returns a list of (hidden, observed, cue)."""
+        if self._val_cues is None:
+            rng = np.random.default_rng(self.seed + 1000)
+            cues = []
             for k in (1, 2):
                 for sigma in (0.0, 0.5):
                     for pat in self.patterns(k):
                         h = feature_indices(self.names, pat)
-                        rec = self.reconstruct(self.Z["val"], h, sigma, rng, methods=["masked_ridge"])["masked_ridge"]
-                        err.append(np.mean((rec[h] - self.Z["val"].T[h]) ** 2))
-            e = float(np.mean(err))
+                        cues.append((h, np.setdiff1d(np.arange(self.p), h), corrupt(self.Z["val"], h, sigma, rng)))
+            self._val_cues = cues
+        return self._val_cues
+
+    def _validation_error(self, recall) -> float:
+        """Mean squared error on the hidden features over the shared tuning set; recall(X, observed) -> reconstruction (p x n)."""
+        Zt = self.Z["val"].T
+        return float(np.mean([np.mean((recall(X, obs)[h] - Zt[h]) ** 2) for h, obs, X in self.validation_cues()]))
+
+    def tune_lambda(self) -> float:
+        """Mask-aware ridge lambda: chosen on VALIDATION cycles only. Every candidate is evaluated on the identical cues and masks (validation_cues)."""
+        best, best_err = None, np.inf
+        for lam in self.cfg["ridge_lambda_grid"]:
+            e = self._validation_error(lambda X, obs, lam=lam: masked_ridge_recall(self.A, X, obs, lam))
             if e < best_err:
                 best, best_err = lam, e
         self.lam = best
+        return best
+
+    def tune_rank(self, grid) -> int:
+        """Truncated pseudo-inverse: the number of singular values to keep, chosen on VALIDATION cycles only, on the same shared cues as lambda."""
+        best, best_err = None, np.inf
+        for r in grid:
+            M = pseudo_inverse_memory(self.A, self.A, rank=r)
+            e = self._validation_error(lambda X, obs, M=M: M @ X)
+            if e < best_err:
+                best, best_err = r, e
         return best
 
 
@@ -125,8 +168,35 @@ def evaluate(setup: Setup, part: str, k: int, sigma: float, seed_offset: int = 0
     return rows
 
 
+def masked_rmse_for_memory(S: Setup, M: np.ndarray, part: str, k: int, sigma: float) -> float:
+    """Pooled hidden-feature RMSE of a plain linear memory M (p x p) over every k-sensor pattern, on exactly the cues that evaluate() uses (same RNG seeding and order)."""
+    rng = np.random.default_rng(S.seed * 7919 + 17)
+    Zc = S.Z[part]
+    sq = n = 0
+    for pat in S.patterns(k):
+        h = feature_indices(S.names, pat)
+        e = (M @ corrupt(Zc, h, sigma, rng))[h] - Zc.T[h]
+        sq += float(np.sum(e ** 2)); n += e.size
+    return float(np.sqrt(sq / n))
+
+
+def cutoff_experiment(S: Setup, rank_grid) -> list:
+    """Singular-value cutoff of the pseudo-inverse memory B A^+ (a numerical variation, NOT a chapter formula). The plain numpy pseudo-inverse is the chapter baseline and is
+    reported unchanged; each candidate keeps only the r largest singular values of A. The rank is chosen on VALIDATION cycles (the same shared cues as lambda); test errors are
+    reported for every candidate, so the whole curve is visible and nothing is hidden behind the selection."""
+    chosen = S.tune_rank(rank_grid)
+    rows = []
+    for r in [None] + list(rank_grid):
+        M = pseudo_inverse_memory(S.A, S.A, rank=r)
+        rows.append({"seed": S.seed, "variant": "chapter_pinv" if r is None else f"rank_{r}", "rank_requested": np.nan if r is None else r,
+                     "rank_kept": int(np.linalg.matrix_rank(M, tol=0.5)), "val_rmse": float(np.sqrt(S._validation_error(lambda X, obs, M=M: M @ X))),
+                     "test_k1": masked_rmse_for_memory(S, M, "test", 1, 0.0), "test_k2": masked_rmse_for_memory(S, M, "test", 2, 0.0),
+                     "test_k1_noise0.5": masked_rmse_for_memory(S, M, "test", 1, 0.5), "selected": r is not None and r == chosen})
+    return rows
+
+
 def run_experiments(feats: dict, cfg: dict, log=print) -> dict:
-    recs, facts = [], []
+    recs, facts, cutoff_rows = [], [], []
 
     def add(exp, seed, split, k, sigma, q, extra, rows):
         for m, r in rows.items():
@@ -139,6 +209,7 @@ def run_experiments(feats: dict, cfg: dict, log=print) -> dict:
         facts.append({"seed": seed, "split": "random", "lambda": S.lam, **S.facts()})
         for k in cfg["main_missing"]:
             add("main", seed, "random", k, 0.0, S.q, {}, evaluate(S, "test", k, 0.0))
+        cutoff_rows += cutoff_experiment(S, cfg["pinv_rank_grid"])
         for pat in S.patterns(1):                                # which sensors are hardest to recover
             add("per_sensor", seed, "random", 1, 0.0, S.q, {"sensor": pat[0]}, evaluate(S, "test", 1, 0.0, pats=[pat]))
         for sigma in cfg["noise_levels"]:
@@ -173,7 +244,7 @@ def run_experiments(feats: dict, cfg: dict, log=print) -> dict:
         curves[str(eta)] = h.tolist()
     S0.tune_lambda()
     fail = failure_case(S0)
-    return {"records": df, "facts": facts, "curves": curves, "failure": fail, "gram": gram(S0.A).tolist(), "names": S0.names, "sensors": S0.sensors, "lambda_seed0": S0.lam,
+    return {"records": df, "cutoff": pd.DataFrame(cutoff_rows), "facts": facts, "curves": curves, "failure": fail, "gram": gram(S0.A).tolist(), "names": S0.names, "sensors": S0.sensors, "lambda_seed0": S0.lam,
             "counts_by_pump": {part: {int(s): int((S0.pump[part] == s).sum()) for s in np.unique(S0.pump[part])} for part in S0.pump}}
 
 
@@ -181,20 +252,28 @@ def failure_case(S: Setup) -> dict:
     """The (test cycle, one hidden sensor) where the nearest stored signature beats the pseudo-inverse memory by the most, plus how often that happens."""
     rng = np.random.default_rng(12345)
     Zc = S.Z["test"]
+    M_span = pseudo_inverse_memory(S.A, S.A, rank=numerical_rank(S.A))     # the same memory without the rounding-noise direction
     worst = {"gap": -np.inf}
-    wins = total = 0
+    wins = wins_span = total = 0
     for pat in S.patterns(1):
         h = feature_indices(S.names, pat)
         rec = S.reconstruct(Zc, h, 0.0, rng)
+        rec_span = M_span @ rec["zero_fill"]                                 # zero_fill is the cue itself
         e_pinv = np.sqrt(np.mean((rec["pseudo_inverse"][h] - Zc.T[h]) ** 2, axis=0))
+        e_span = np.sqrt(np.mean((rec_span[h] - Zc.T[h]) ** 2, axis=0))
         e_near = np.sqrt(np.mean((rec["nearest_prototype"][h] - Zc.T[h]) ** 2, axis=0))
-        wins += int(np.sum(e_near < e_pinv)); total += len(e_pinv)
+        wins += int(np.sum(e_near < e_pinv)); wins_span += int(np.sum(e_near < e_span)); total += len(e_pinv)
         i = int(np.argmax(e_pinv - e_near))
         if e_pinv[i] - e_near[i] > worst["gap"]:
             worst = {"gap": float(e_pinv[i] - e_near[i]), "cycle_in_test": i, "sensor": pat[0], "hidden_features": [S.names[j] for j in h], "clean": Zc.T[h, i].tolist(),
                      "pseudo_inverse": rec["pseudo_inverse"][h, i].tolist(), "nearest_prototype": rec["nearest_prototype"][h, i].tolist(), "zero_fill": rec["zero_fill"][h, i].tolist(),
-                     "rmse_pinv": float(e_pinv[i]), "rmse_nearest": float(e_near[i])}
+                     "pseudo_inverse_numerical_rank": rec_span[h, i].tolist(), "rmse_pinv": float(e_pinv[i]), "rmse_nearest": float(e_near[i]), "rmse_pinv_numerical_rank": float(e_span[i]),
+                     "rmse_zero_fill": float(np.sqrt(np.mean(Zc.T[h, i] ** 2))),
+                     "norm_cue": float(np.linalg.norm(rec["zero_fill"][:, i])), "norm_pinv_output": float(np.linalg.norm(rec["pseudo_inverse"][:, i])),
+                     "norm_clean": float(np.linalg.norm(Zc.T[:, i]))}
+    worst["median_norm_test_cycle"] = float(np.median(np.linalg.norm(Zc, axis=1)))
     worst["nearest_beats_pinv_share"] = wins / total
+    worst["nearest_beats_pinv_numerical_rank_share"] = wins_span / total
     return worst
 
 

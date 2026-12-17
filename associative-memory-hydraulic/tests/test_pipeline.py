@@ -127,6 +127,68 @@ def test_the_mask_aware_lambda_is_chosen_on_validation_only(feats):
     assert S2.tune_lambda() == lam
 
 
+def test_every_lambda_candidate_is_scored_on_identical_validation_cues_and_masks(feats, monkeypatch):
+    """The ridge lambda candidates must be compared on the SAME noisy cues and the SAME hidden-sensor masks; otherwise the choice partly reflects which noise sample each lambda got."""
+    S = ev.Setup(feats, dict(CFG), 0)
+    seen: dict = {}
+    real = ev.masked_ridge_recall
+
+    def spy(A, X, observed, lam):
+        seen.setdefault(lam, []).append((np.array(X, copy=True), np.array(observed, copy=True)))
+        return real(A, X, observed, lam)
+
+    monkeypatch.setattr(ev, "masked_ridge_recall", spy)
+    S.tune_lambda()
+    grid = list(CFG["ridge_lambda_grid"])
+    assert set(seen) == set(grid) and len(grid) > 1
+    ref = seen[grid[0]]
+    assert len(ref) > 0
+    Zv = S.Z["val"].T
+    assert any(np.any(X[o] != Zv[o]) for X, o in ref), "the test needs noisy cues in the tuning set, or it cannot detect the original defect"
+    for lam in grid[1:]:
+        assert len(seen[lam]) == len(ref)
+        for (X0, o0), (X1, o1) in zip(ref, seen[lam]):
+            assert np.array_equal(o0, o1), "different hidden-sensor mask for this candidate"
+            assert np.array_equal(X0, X1), "different noisy cue for this candidate"
+
+
+def test_tuning_lambda_does_not_depend_on_the_order_of_the_candidates(feats):
+    """With identical cues for every candidate, reversing the grid cannot change which lambda wins."""
+    forward = ev.Setup(feats, dict(CFG), 0).tune_lambda()
+    cfg_rev = dict(CFG, ridge_lambda_grid=list(reversed(CFG["ridge_lambda_grid"])))
+    assert ev.Setup(feats, cfg_rev, 0).tune_lambda() == forward
+
+
+def test_the_stored_signatures_are_dependent_by_construction(feats):
+    """The scaler is fitted on the training cycles and every stored signature is a cluster mean, so sum_j size_j p_j = 0: the unit keys are exactly dependent and the 'rank q' that
+    numpy reports is decided by rounding noise. The numerical rank is q - 1 and the smallest relative singular value sits at rounding level."""
+    f = ev.Setup(feats, dict(CFG), 0).facts()
+    assert f["dependence_residual"] < 1e-6
+    assert f["numerical_rank"] == f["q"] - 1
+    assert f["sigma_rel"][-1] < 1e-9
+
+
+def test_cutoff_experiment_uses_the_same_cues_as_the_main_experiment(feats):
+    """The chapter pseudo-inverse row of the cutoff experiment must equal the main experiment's pseudo-inverse number: same memory, same cues (also with noise)."""
+    S = ev.Setup(feats, dict(CFG), 0)
+    for k, sigma in ((1, 0.0), (2, 0.0), (1, 0.5)):
+        main = ev.evaluate(S, "test", k, sigma)["pseudo_inverse"]["masked_rmse"]
+        assert ev.masked_rmse_for_memory(S, S.M_pinv, "test", k, sigma) == pytest.approx(main, rel=1e-12)
+    rows = ev.cutoff_experiment(S, CFG["pinv_rank_grid"])
+    chapter = [r for r in rows if r["variant"] == "chapter_pinv"][0]
+    assert chapter["test_k1"] == pytest.approx(ev.evaluate(S, "test", 1, 0.0)["pseudo_inverse"]["masked_rmse"], rel=1e-12)
+    assert sum(r["selected"] for r in rows) == 1 and not chapter["selected"]
+    assert all(r["rank_kept"] == r["rank_requested"] for r in rows if r["variant"] != "chapter_pinv" and r["rank_requested"] <= S.q - 1)
+
+
+def test_the_truncation_rank_is_chosen_on_validation_only(feats):
+    S = ev.Setup(feats, dict(CFG), 0)
+    r = S.tune_rank(CFG["pinv_rank_grid"])
+    X2 = feats["X"].copy()
+    X2[S.idx["test"]] *= 5.0
+    assert ev.Setup({**feats, "X": X2}, dict(CFG), 0).tune_rank(CFG["pinv_rank_grid"]) == r
+
+
 def test_the_experiment_is_deterministic_for_a_seed(feats):
     A = ev.Setup(feats, dict(CFG), 2)
     B = ev.Setup(feats, dict(CFG), 2)

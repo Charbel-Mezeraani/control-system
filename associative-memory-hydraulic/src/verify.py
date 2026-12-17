@@ -1,8 +1,14 @@
 """Numerical checks of the course mathematics. These are VERIFICATIONS of the chapter's formulas, not empirical results.
 
 1. The hand example of the plan: two unit keys, cross-talk 0.6 in the correlation memory, exact recall with the pseudo-inverse.
-2. A professor-written exercise: Exercice 4 of the final exam, autumn 2021 (control-systems course, ANN part): three keys, three responses, M1 (correlation) and
-   M2 (pseudo-inverse). Solved here in exact fractions as well as numerically. (The Chapter 2 slides are not available to us; this exercise comes from the exam PDF.)
+2. Chapter 2 of Professor Kanaan's course (Neural Networks, "Single-Layer Networks", course PDF), slides 15-18:
+   * Exercise 3 (slide 17) with its PRINTED solution (slide 18): correlation memory M = B A^T, the response to the noisy key a3', and the two norms quoted on the slide.
+     The slide's rounded numbers are the reference; the code is checked against them. These numbers are transcribed by us: they have NOT yet been compared with the original PDF (see QA_AUDIT.md).
+   * Exercise 1 (slide 15): the pseudo-inverse memory of three independent keys and the response to the near-key a = [-0.2, -2.9, 1.1]. The PDF prints no solution for this one,
+     so the values here are OUR computation (exact fractions agree with NumPy) and should be re-derived by hand before they are presented as the course's answer.
+   Exercise 2 (slide 16, correlation memory, no printed solution) is not reproduced.
+2b. Supplemental: Exercice 4 of the final exam, autumn 2021 (control-systems course, ANN part): three keys, three responses, M1 (correlation) and M2 (pseudo-inverse).
+   Solved in exact fractions as well as numerically. It comes from the exam PDF, not from the Chapter 2 slides.
 3. The error-correction rule on one pair, and its convergence towards the pseudo-inverse memory.
 4. Gram-Schmidt: the orthogonalized memory Q Q^T equals A A^+ (so it is not a separate new model).
 """
@@ -62,6 +68,52 @@ def exam_exercise_2021() -> dict:
                        "M1_does_not_recall_B": bool(not np.allclose(M1 @ An, Bn)), "exact_fractions_match_numeric": bool(np.allclose(np.array([[float(x) for x in r] for r in M2x]), M2))}}
 
 
+def chapter2_exercise_3() -> dict:
+    """Chapter 2, slide 17 (Exercise 3) and slide 18 (its printed solution). Three UNIT keys of dimension 4, three responses of dimension 3; correlation memory M = B A^T and the
+    response to the noisy key a3'. Slide 18 prints M to 3 decimals, M a3' to 4 decimals, and ||b3' - b3|| = 0.288, ||a3' - a3|| = 0.027."""
+    r2, r7, r10 = np.sqrt(2), np.sqrt(7), np.sqrt(10)
+    A = np.array([[1 / 2, 0, 1 / 2, 1 / r2], [0, -r7 / 3, 1 / 3, 1 / 3], [1 / 2, 1 / 6, 2 / 3, -r10 / 6]]).T          # columns a1, a2, a3
+    B = np.array([[0, 1, 1], [1, 1, 0], [1, 0, 0]], float)                                                              # columns b1 = (0,1,1), b2 = (1,1,0), b3 = (1,0,0)
+    a3_noisy = np.array([1 / 2, 1 / 6, 2 / 3, -1 / 2])
+    M = correlation_memory(A, B)
+    b_noisy = M @ a3_noisy
+    printed_M = np.array([[0.5, -0.715, 1, -0.194], [0.5, -0.882, 0.833, 1.04], [0.5, 0, 0.5, 0.707]])
+    printed_b = np.array([0.8945, 0.1383, 0.2298])
+    d_out, d_in = float(np.linalg.norm(b_noisy - B[:, 2])), float(np.linalg.norm(a3_noisy - A[:, 2]))
+    # The slide's two norms mix two effects: b3' - b3 = (M a3 - b3) + M (a3' - a3) = [cross-talk already present for the CLEAN key] + [the input perturbation, mapped through M].
+    clean_recall_error = float(np.linalg.norm(M @ A[:, 2] - B[:, 2]))             # ||M a3 - b3||: what the correlation memory gets wrong with NO noise at all
+    perturbation_only = float(np.linalg.norm(M @ (a3_noisy - A[:, 2])))           # ||M (a3' - a3)||: only the effect of the noise
+    perturbation_gain = perturbation_only / d_in                                  # how much M enlarges the perturbation itself (<= the largest singular value of M)
+    from_rounded = printed_M @ a3_noisy        # slide 18 multiplies its ROUNDED 3-decimal matrix: that is where 0.8945 (exact arithmetic gives 0.8943) comes from
+    return {"A": A.tolist(), "B": B.tolist(), "M_corr": M.tolist(), "response_to_noisy_a3": b_noisy.tolist(), "response_from_rounded_slide_M": from_rounded.tolist(),
+            "noise_vector": (b_noisy - B[:, 2]).tolist(), "output_error": d_out, "input_error": d_in,
+            "clean_recall_error": clean_recall_error, "perturbation_only_output": perturbation_only, "perturbation_gain": perturbation_gain, "total_to_input_ratio": d_out / d_in,
+            "max_gain_of_M": float(np.linalg.norm(M, 2)),
+            "printed_M": printed_M.tolist(), "printed_response": printed_b.tolist(), "gram": gram(A).tolist(),
+            "checks": {"keys_have_unit_length": bool(np.allclose(np.linalg.norm(A, axis=0), 1)), "M_matches_slide_18": bool(np.allclose(M, printed_M, atol=6e-4)),
+                       "response_matches_slide_18_to_3_decimals": bool(np.allclose(b_noisy, printed_b, atol=3e-4)),
+                       "slide_response_is_its_rounded_M_times_a3'": bool(np.allclose(np.round(from_rounded, 4), printed_b, atol=1e-12)), "output_error_is_0.288": bool(round(d_out, 3) == 0.288),
+                       "input_error_is_0.027": bool(round(d_in, 3) == 0.027), "keys_are_not_orthogonal": bool(not np.allclose(gram(A), np.eye(3))),
+                       "total_error_is_clean_error_plus_perturbation": bool(np.allclose(b_noisy - B[:, 2], (M @ A[:, 2] - B[:, 2]) + M @ (a3_noisy - A[:, 2]))),
+                       "perturbation_alone_is_smaller_than_the_total_error": bool(perturbation_only < d_out and perturbation_gain <= np.linalg.norm(M, 2) + 1e-12)}}
+
+
+def chapter2_exercise_1() -> dict:
+    """Chapter 2, slide 15 (Exercise 1): pseudo-inverse memory of three independent keys (A is 3 x 3 and invertible, so A^+ = A^-1) and the response to a = [-0.2, -2.9, 1.1], close to a3.
+    The PDF prints NO solution: these values are our computation (exact fractions agree with NumPy) and must be re-derived by hand before being quoted as the course's answer."""
+    A = [[1, -1, 0], [-1, 0, -3], [0, 2, 1]]                          # columns a1 = (1,-1,0), a2 = (-1,0,2), a3 = (0,-3,1)
+    B = [[0, -4, 2], [-1, 0, 0], [0, 1, 0], [3, 0, -3]]               # columns b1 = (0,-1,0,3), b2 = (-4,0,1,0), b3 = (2,0,0,-3)
+    An, Bn = np.array(A, float), np.array(B, float)
+    M = pseudo_inverse_memory(An, Bn)
+    Mx = exact_pseudo_inverse_memory(A, B)
+    a = np.array([-0.2, -2.9, 1.1])
+    resp = M @ a
+    return {"A": A, "B": B, "M_pinv": M.tolist(), "M_exact_fractions": [[str(x) for x in row] for row in Mx], "rank_A": int(np.linalg.matrix_rank(An)), "det_A": float(np.linalg.det(An)),
+            "response": resp.tolist(), "distance_to_b3": float(np.linalg.norm(resp - Bn[:, 2])), "input_distance_to_a3": float(np.linalg.norm(a - An[:, 2])),
+            "checks": {"keys_are_independent": bool(np.linalg.matrix_rank(An) == 3), "M_recalls_B_exactly": bool(np.allclose(M @ An, Bn)),
+                       "exact_fractions_match_numeric": bool(np.allclose(np.array([[float(x) for x in r] for r in Mx]), M))}}
+
+
 def update_rule_check() -> dict:
     """On one stored pair with a unit-length key and eta = 1 the update makes the pair exact in one step; with eta = 0.5 it halves the error."""
     rng = np.random.default_rng(0)
@@ -96,7 +148,7 @@ def gram_schmidt_check() -> dict:
 
 
 def run_all() -> dict:
-    out = {"hand_example": hand_example(), "exam_2021_exercise_4": exam_exercise_2021(), "update_rule": update_rule_check(), "convergence": convergence_check(), "gram_schmidt": gram_schmidt_check()}
+    out = {"hand_example": hand_example(), "chapter2_exercise_3": chapter2_exercise_3(), "chapter2_exercise_1": chapter2_exercise_1(), "exam_2021_exercise_4": exam_exercise_2021(), "update_rule": update_rule_check(), "convergence": convergence_check(), "gram_schmidt": gram_schmidt_check()}
     flat = []
     for k, v in out.items():
         flat += list(v["checks"].values()) if "checks" in v else [v["orthonormal"], v["same_span_projector_as_pinv"]]
@@ -109,6 +161,10 @@ if __name__ == "__main__":
     import json
     r = run_all()
     print(json.dumps({k: v for k, v in r.items() if k in ("all_checks_pass", "n_checks")}))
+    e3 = r["chapter2_exercise_3"]
+    print("Chapter 2, Exercise 3 (slides 17-18): response to a3' =", [round(x, 4) for x in e3["response_to_noisy_a3"]], "| output error %.3f, input error %.3f" % (e3["output_error"], e3["input_error"]))
+    e1 = r["chapter2_exercise_1"]
+    print("Chapter 2, Exercise 1 (slide 15, our computation): M =", e1["M_exact_fractions"], "| response to a =", [round(x, 4) for x in e1["response"]])
     e = r["exam_2021_exercise_4"]
-    print("M1 =", e["M1_correlation"])
-    print("M2 =", e["M2_exact_fractions"])
+    print("Exam 2021, Exercice 4: M1 =", e["M1_correlation"])
+    print("Exam 2021, Exercice 4: M2 =", e["M2_exact_fractions"])

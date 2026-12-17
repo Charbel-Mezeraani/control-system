@@ -120,19 +120,46 @@ class Standardizer:
         return Z * self.std_ + self.mean_
 
 
-def stored_signatures(Z_train: np.ndarray, pump_train: np.ndarray, k_per_state: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+def stored_signatures(Z_train: np.ndarray, pump_train: np.ndarray, k_per_state: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """q = k_per_state x (number of pump states) representative TRAINING signatures: k-means centroids of the standardized training cycles of each pump state.
-    Returns (P, state) with P of shape (p, q), the pre-normalization signatures (kept for the nearest-prototype baseline)."""
+    Returns (P, state, size) with P of shape (p, q), the pre-normalization signatures (kept for the nearest-prototype baseline), and the number of training cycles in each cluster.
+
+    Note for the mathematics: the scaler is fitted on the training cycles, so the cycle-weighted mean of the whole training set is 0, and a k-means centroid is the mean of its
+    cluster. Hence sum_j size_j * P[:, j] = 0 if every centroid equals the mean of its final members (k-means stops at a tolerance, so this holds up to a small residual, which Setup.facts
+    measures). For the unit-length keys A[:, j] = P[:, j] / |P[:, j]| the same relation reads sum_j size_j |P[:, j]| A[:, j] = 0: the weights are size_j |P_j|, not size_j.
+    The stored signatures are therefore linearly DEPENDENT by construction (see Setup.facts)."""
     from sklearn.cluster import KMeans
-    cols, states = [], []
+    cols, states, sizes = [], [], []
     for state in np.unique(pump_train):
         Zs = Z_train[pump_train == state]
         k = min(k_per_state, len(Zs))
         km = KMeans(n_clusters=k, n_init=10, random_state=seed).fit(Zs)
-        for c in km.cluster_centers_:
+        counts = np.bincount(km.labels_, minlength=k)
+        for c, n in zip(km.cluster_centers_, counts):
             cols.append(c)
             states.append(state)
-    return np.stack(cols, axis=1), np.array(states)
+            sizes.append(int(n))
+    return np.stack(cols, axis=1), np.array(states), np.array(sizes)
+
+
+def nearest_training_cycles(Z_train: np.ndarray, pump_train: np.ndarray, P: np.ndarray, state: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Real-cycle keys: for each stored centroid (column j of P, in order) the nearest TRAINING cycle of the same pump state (Euclidean distance in the standardized features)
+    that no earlier column has taken. Returns (P_real, index), P_real of shape (p, q) with one actual training cycle per column and index the rows of Z_train used.
+    Only training cycles are touched, so nothing about validation or test cycles can enter the stored keys."""
+    taken: set[int] = set()
+    cols, idx = [], []
+    for j in range(P.shape[1]):
+        cand = np.flatnonzero(pump_train == state[j])
+        d = ((Z_train[cand] - P[:, j]) ** 2).sum(axis=1)
+        for t in np.argsort(d, kind="stable"):
+            if int(cand[t]) not in taken:
+                taken.add(int(cand[t]))
+                cols.append(Z_train[cand[t]])
+                idx.append(int(cand[t]))
+                break
+        else:
+            raise ValueError(f"no unused training cycle of pump state {state[j]} is left for stored key {j}")
+    return np.stack(cols, axis=1), np.array(idx)
 
 
 # ------------------------------------------------------------------------------------------------ simulated faults
