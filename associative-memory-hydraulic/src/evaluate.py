@@ -31,7 +31,7 @@ class Setup:
     def __init__(self, feats: dict, cfg: dict, seed: int, split: str = "random", k_per_state: int | None = None, blend: float = 0.0, keys: str = "centroid"):
         """keys='centroid' (the main experiments): the stored signatures are k-means centroids of the training cycles of each pump state.
         keys='real_cycle' (key-choice comparison only): each centroid is replaced by the nearest unused real TRAINING cycle of the same pump state (data.nearest_training_cycles)."""
-        self.feats, self.cfg, self.seed, self.keys = feats, cfg, seed, keys
+        self.feats, self.cfg, self.seed, self.keys, self.split = feats, cfg, seed, keys, split
         X, prof = feats["X"], feats["profile"]
         self.names, self.sensors = feats["names"], feats["sensors"]
         ratios = tuple(cfg["split_ratios"])

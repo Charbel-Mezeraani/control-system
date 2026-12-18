@@ -10,7 +10,7 @@ not a tested real-time controller and not a claim about deployed reliability. An
 ## Current project status
 
 Code, results, report and slides are regenerated from one source tree (Python 3.12.10, NumPy 2.4.6, pandas 2.3.3, scikit-learn 1.7.2, Matplotlib 3.10.0; the exact environment is in
-[requirements-tested.txt](requirements-tested.txt)): 61 tests pass. The headline table of the earlier saved run is reproduced exactly (`summary.csv`, 222 rows, difference 0.0).
+[requirements-tested.txt](requirements-tested.txt)): 91 tests pass (61 course and experiment tests plus 30 for the runtime recovery and live demo). The headline table of the earlier saved run is reproduced exactly (`summary.csv`, 222 rows, difference 0.0).
 The QA blockers are addressed (see "QA status" in [PROJECT_STATUS_AND_NEXT_STEPS.md](PROJECT_STATUS_AND_NEXT_STEPS.md)); two added experiments were specified in [EXPERIMENT_PLAN.md](EXPERIMENT_PLAN.md)
 before their scores existed. **Still for the authors to complete, because only they can do it truthfully:** names, date, individual contributions and the AI-assistance statement
 (fill [project_meta.json](project_meta.json); the builders print "NOT FINAL" until then), and the comparison of the Chapter 2 exercise values with the original course PDF (set
@@ -29,7 +29,10 @@ before their scores existed. **Still for the authors to complete, because only t
 | `EXPERIMENT_PLAN.md` | the written design of the gate and key-choice experiments, dated before their scores existed |
 | `project_meta.json` | names, date, contributions, AI statement: the one place the authors fill in |
 | `run_all.py` | one command that regenerates every number and figure |
-| `demo/offline_demo.py` | offline walk-through of one held-out case (no data, no training, no internet) |
+| `src/recovery.py` | **runtime recovery API**: `recover(model, x_physical, missing)` returns the ridge estimate in physical units (mean and std), the repaired vector (observed readings copied through), ACCEPT/FLAG, score, threshold and model identity; bad inputs raise or FLAG, never a silent ACCEPT |
+| `src/recovery_audit.py` | runs the real `recover()` over every test cycle and sensor; writes `results/recovery_audit.csv` with the invalid-output rate next to the saved benchmark |
+| `demo/live_demo.py` | **live demo**: choose a held-out cycle and one or two missing sensors, see the proposal and decision, then reveal the withheld measurements and the Chapter 2 comparison (offline, from `results/live_demo_bundle.npz`) |
+| `demo/offline_demo.py` | static fallback: prints the saved values of one held-out case (no data, no training, no internet) |
 | `tests/` | the test suite (mathematics, no leakage, identical validation cues, gate score and threshold, real-cycle keys, fair corruption, reproducibility) |
 | `results/` | `results.json`, `summary.csv`, `paired.csv`, `raw_records.csv`, `svd_cutoff.csv`, `gate_*.csv`, `key_choice_main.csv`, `demo_case.json`, `demo_transcript_*.txt`, `figures/` (generated) |
 | `report/`, `slides/` | the report and the presentation, built from the results files |
@@ -51,7 +54,9 @@ python -I run_all.py
 python -I report/build_report.py
 python -I slides/build_slides.py
 python -m pytest tests -q
-python -I demo/offline_demo.py
+python -I demo/offline_demo.py                  # static fallback
+python demo/live_demo.py                        # live recovery, then reveal (needs numpy; plain python, because -I ignores user-site packages)
+python src/recovery_audit.py                    # runtime path vs the saved benchmark (about 1 minute)
 ```
 `-I` runs Python in isolated mode, which ignores user-site packages: install the requirements into the active environment (a virtual environment), not with `pip install --user`. The zip's SHA-256 we used is
 `24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2`. Large raw data stays out of Git (`.gitignore`). Generated files that the submission needs and that Git must track:

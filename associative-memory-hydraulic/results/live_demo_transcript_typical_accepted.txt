@@ -1,0 +1,33 @@
+LIVE RECOVERY  held-out test cycle 405 (dataset cycle 1973)   model a3ce3e3ce898: random split, seed 0, 9 stored patterns, ridge lambda 0.1
+==============================================================================================================
+1. The measured cycle and the SIMULATED outage
+   Sensor(s) TS3 declared MISSING: TS3_mean, TS3_std are withheld (the recovery function receives NaN there).
+   13 sensors (26 features) are observed. Observed readings furthest from the training mean:
+      PS4_mean        10.0631 bar    (+1.80 training standard deviations)
+      TS2_std          0.0528 °C     (-1.31 training standard deviations)
+      PS5_mean         9.8358 bar    (+1.18 training standard deviations)
+      PS6_mean         9.7203 bar    (+1.18 training standard deviations)
+
+2. PROPOSAL (computed from the observed readings only; nothing hidden has been shown yet)
+   TS3: estimated 60 s mean 39.0074 °C, standard deviation 0.0659 °C
+   gate score 0.113   threshold (validation) 0.464   -> ACCEPT
+   ACCEPT: gate score 0.113 <= threshold 0.464; the ridge estimate may be offered as the replacement (applies to the mask-aware ridge estimate only)
+   latency: feature preparation 0.879 ms (60 s raw samples -> 28 features; stored-feature agreement 9.0e-11); inference (ridge estimate + gate) first call 1.314 ms, median of 100 calls 0.372 ms
+   This is a measured latency of a 60-second summary model, not real-time control; the result is a supervisory proposal.
+
+3. REVEAL: what was withheld
+   TS3: measured mean 39.2288 °C, std 0.0620 °C   | estimate mean 39.0074 (error -0.2214), std 0.0659 (error +0.0038)
+   hidden-feature RMSE of the proposal, standardized units: 0.159   (the project's 'bad case' line is 1.0)   decision was ACCEPT
+   condition label of this cycle (never used by the recovery): {'cooler': 100, 'valve': 100, 'pump': 2, 'accumulator': 100, 'stable': 0}
+
+4. The SAME cue through the Chapter 2 memories (explanation of the mechanism, not competing workflows)
+   zero fill (training mean)              estimate (TS3_mean 47.724, TS3_std 0.071)   hidden-feature RMSE 0.89
+   nearest stored pattern                 estimate (TS3_mean 38.899, TS3_std 0.061)   hidden-feature RMSE 0.05
+   correlation memory  B A^T              estimate (TS3_mean 9.535, TS3_std 0.055)   hidden-feature RMSE 2.85
+   pseudo-inverse memory  B A^+           estimate (TS3_mean 39.795, TS3_std 0.068)   hidden-feature RMSE 0.25
+   error-correction memory                estimate (TS3_mean 39.684, TS3_std 0.068)   hidden-feature RMSE 0.23
+   mask-aware ridge  <- the proposal      estimate (TS3_mean 39.007, TS3_std 0.066)   hidden-feature RMSE 0.16
+
+5. What this does and does not show
+   One illustrative held-out case, not evidence. An ACCEPT means only 'the observed readings resemble a stored pattern': accepted ridge cases still have occasional large errors.
+   A FLAG does not repair the estimate. The outage is simulated on measured data; the supervisory system that would use the label is a proposal, not a tested controller.
