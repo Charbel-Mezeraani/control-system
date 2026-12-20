@@ -15,7 +15,13 @@ What it does (and does not do)
 Bad input
   * Programming errors raise RecoveryInputError (a ValueError): wrong shape, unknown sensor name (the virtual sensors CE, CP, SE are not modelled), duplicate names, an empty mask.
   * Data conditions return a FLAG with reasons and never an accidental ACCEPT or a NaN score: no observed sensor left, a non-finite observed reading, more missing sensors than the
-    1-2 the gate was validated on, a non-finite estimate, or an impossible negative standard deviation (reported as it is, never clamped).
+    1-2 the gate was validated on, a non-finite estimate, an impossible negative standard deviation, and, under decision policy v2 only, an estimated pressure mean below
+    PRESSURE_FLOOR_BAR (an ASSUMPTION-based, post-hoc, exploratory screen; all reported as computed, never clamped). Other means, and pressure means between the floor and 0, are NOT range-checked.
+
+Traceability: model_id identifies only the stored model parameters (scaler, patterns, lambda, threshold). The DECISION POLICY is named separately in RecoveryResult.policy:
+  validity-v1                          gate + finite/std/missing-count checks (the runtime as first built)
+  validity-v2+assumed-pressure-floor   v1 + the assumed pressure floor (the default). The same fitted memory and threshold can therefore give different decisions under v1 and v2,
+                                       and the result says which policy decided.
 """
 from __future__ import annotations
 
@@ -32,6 +38,17 @@ from selective import calibrate_threshold, nearest_score
 
 UNITS = {**{f"PS{i}": "bar" for i in range(1, 7)}, "EPS1": "W", "FS1": "l/min", "FS2": "l/min", **{f"TS{i}": "°C" for i in range(1, 5)}, "VS1": "mm/s"}
 MAX_VALIDATED_MISSING = 2          # the gate threshold, lambda and every reported result refer to one or two missing sensors
+# POST-HOC, ASSUMPTION-BASED, EXPLORATORY (noticed by examining test outcomes; see TECHNICAL_DEFENSE_GUIDE.md). The floor assumes that a pressure in bar is a GAUGE reading referenced to STANDARD
+# atmosphere (1.01325 bar): a perfect vacuum would then read -1.01325 bar. This is NOT a guaranteed physical limit: (a) the dataset documentation says only "Pressure, bar" and does not say whether
+# PS4 is gauge or absolute; (b) a gauge sensor references the LOCAL ambient pressure, which varies by a few percent; (c) if the sensor is absolute, the true floor is 0 and values between this floor
+# and 0 are impossible but are NOT flagged; (d) the documentation gives no range and no explanation of PS4's exact zeros. The rule only flags estimates that would need a vacuum deeper than the
+# assumed ambient atmosphere, it never clamps, and it applies to sensors in bar (PS1-PS6) only.
+PRESSURE_FLOOR_BAR = -1.01325
+RANGE_REASON = "assumed-implausible mean"
+POLICY_V1 = "validity-v1"
+POLICY_V2 = "validity-v2+assumed-pressure-floor"
+POLICIES = (POLICY_V1, POLICY_V2)
+DEFAULT_POLICY = POLICY_V2
 GATE_NOTE = "applies to the mask-aware ridge estimate only"
 
 
@@ -59,8 +76,9 @@ class RecoveryResult:
     repaired: np.ndarray | None                    # 28 physical values: observed copied through unchanged, missing = estimate. For analysis unless accepted_replacement.
     accepted_replacement: bool                     # True only for ACCEPT
     gate_scope: str = GATE_NOTE
-    model_id: str = ""
+    model_id: str = ""                                # identifies the stored model parameters only (scaler, patterns, lambda, threshold)
     config: dict = field(default_factory=dict)
+    policy: str = ""                                   # the decision policy that produced status and reasons (POLICIES); independent of model_id
 
     @property
     def status_text(self) -> str:
@@ -163,14 +181,17 @@ class RecoveryModel:
 
 
 # -------------------------------------------------------------------------------------------------- the runtime function
-def _flag(model: RecoveryModel, sensors, feats, reasons, score=None, estimates=(), repaired=None) -> RecoveryResult:
+def _flag(model: RecoveryModel, sensors, feats, reasons, score=None, estimates=(), repaired=None, policy: str = DEFAULT_POLICY) -> RecoveryResult:
     return RecoveryResult(status="FLAG", reasons=tuple(reasons), score=score, threshold=model.tau, missing_sensors=sensors, missing_features=tuple(int(i) for i in feats), estimates=tuple(estimates),
-                          repaired=repaired, accepted_replacement=False, model_id=model.model_id, config=model.config())
+                          repaired=repaired, accepted_replacement=False, model_id=model.model_id, config=model.config(), policy=policy)
 
 
-def recover(model: RecoveryModel, x, missing) -> RecoveryResult:
+def recover(model: RecoveryModel, x, missing, policy: str = DEFAULT_POLICY) -> RecoveryResult:
     """Estimate the missing sensors of one cycle. `x`: 28 physical-unit features (mean and std of each of the 14 sensors, in model.names order); the entries of the missing sensors are
-    never read. `missing`: a sensor name or list of names. Only the cue and the mask reach this function: there is no parameter that could carry the hidden truth."""
+    never read. `missing`: a sensor name or list of names. `policy`: which decision policy to apply (POLICIES), a name and not data. Only the cue, the mask and that name reach this function: there is no
+    parameter that could carry the hidden truth."""
+    if policy not in POLICIES:
+        raise RecoveryInputError(f"unknown decision policy {policy!r}; choose one of {POLICIES}")
     try:
         x = np.array(x, dtype=float)                                    # a private copy: the caller's array is never modified
     except (TypeError, ValueError):
@@ -180,10 +201,10 @@ def recover(model: RecoveryModel, x, missing) -> RecoveryResult:
     sensors, h = model.missing_features(missing)
     obs = np.setdiff1d(np.arange(model.p), h)
     if len(obs) == 0:
-        return _flag(model, sensors, h, ["no observed sensor is left: nothing to recall from"])
+        return _flag(model, sensors, h, ["no observed sensor is left: nothing to recall from"], policy=policy)
     bad = [model.names[i] for i in obs if not np.isfinite(x[i])]
     if bad:
-        return _flag(model, sensors, h, [f"non-finite observed reading(s): {', '.join(bad)}"])
+        return _flag(model, sensors, h, [f"non-finite observed reading(s): {', '.join(bad)}"], policy=policy)
     reasons = []
     if len(sensors) > model.meta.get("max_validated_missing", MAX_VALIDATED_MISSING):
         reasons.append(f"{len(sensors)} sensors missing: only 1-{MAX_VALIDATED_MISSING} were validated")
@@ -196,21 +217,26 @@ def recover(model: RecoveryModel, x, missing) -> RecoveryResult:
     score = float(nearest_score(model.P, z[:, None], obs)[0])           # observed coordinates only
 
     if not (np.isfinite(est_z).all() and np.isfinite(score)):
-        return _flag(model, sensors, h, reasons + ["the estimate or the gate score is not finite"], score=score if np.isfinite(score) else None)
+        return _flag(model, sensors, h, reasons + ["the estimate or the gate score is not finite"], score=score if np.isfinite(score) else None, policy=policy)
     est = model.to_physical(h, est_z)
+    if not np.isfinite(est).all():                                       # finite in standardized units is not enough: the conversion to physical units can overflow
+        return _flag(model, sensors, h, reasons + ["the estimate is not finite in physical units"], score=score, policy=policy)
     estimates = []
     for s in sensors:
         im, isd = model.names.index(f"{s}_mean"), model.names.index(f"{s}_std")
         estimates.append(SensorEstimate(s, UNITS.get(s, ""), float(est[list(h).index(im)]), float(est[list(h).index(isd)])))
         if estimates[-1].std < 0:
             reasons.append(f"{s}: estimated standard deviation {estimates[-1].std:.4g} {UNITS.get(s, '')} is impossible (negative)")
+        if policy == POLICY_V2 and estimates[-1].unit == "bar" and estimates[-1].mean < PRESSURE_FLOOR_BAR:       # reported as computed, never clamped
+            reasons.append(f"{s}: {RANGE_REASON}: estimated mean {estimates[-1].mean:.4g} bar is below the assumed floor {PRESSURE_FLOOR_BAR} bar "
+                           f"(assumption: gauge sensor at standard atmosphere; PS4's reference is not documented)")
     repaired = x.copy()
     repaired[h] = est                                                    # observed coordinates keep exactly the input values
     if score > model.tau:
         reasons.append(f"gate score {score:.3f} is above the threshold {model.tau:.3f}: the observed readings are unlike every stored pattern")
     status = "FLAG" if reasons else "ACCEPT"
     return RecoveryResult(status=status, reasons=tuple(reasons), score=score, threshold=model.tau, missing_sensors=sensors, missing_features=tuple(int(i) for i in h), estimates=tuple(estimates),
-                          repaired=repaired, accepted_replacement=status == "ACCEPT", model_id=model.model_id, config=model.config())
+                          repaired=repaired, accepted_replacement=status == "ACCEPT", model_id=model.model_id, config=model.config(), policy=policy)
 
 
 def chapter2_comparison(model: RecoveryModel, x, missing) -> dict:

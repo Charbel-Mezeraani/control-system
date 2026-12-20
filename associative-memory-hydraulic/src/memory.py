@@ -73,7 +73,7 @@ def error_correction_memory(A: np.ndarray, B: np.ndarray, eta: float = 0.5, max_
     if eta <= 0:
         raise ValueError("eta must be positive")
     if eta * float(np.max(np.sum(A ** 2, axis=0))) >= 2.0:
-        raise ValueError("eta * |a_k|^2 must be below 2 (for unit-length keys: 0 < eta < 2): a single update multiplies the pair's residual by 1 - eta |a_k|^2, so larger rates diverge")
+        raise ValueError("eta * |a_k|^2 must be below 2 (for unit-length keys: 0 < eta < 2): a single update multiplies the pair's residual by 1 - eta |a_k|^2, so at 2 the residual only changes sign without shrinking, and above 2 it grows")
     p, q = A.shape
     M = np.zeros((B.shape[0], p)) if M0 is None else np.array(M0, float)
     target = pseudo_inverse_memory(A, B)

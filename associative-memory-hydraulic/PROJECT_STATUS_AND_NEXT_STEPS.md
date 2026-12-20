@@ -114,7 +114,7 @@ One source tree, regenerated in the pinned environment of `requirements-tested.t
 
 | Audit item | Status |
 | --- | --- |
-| Exercise 3 error interpretation | **Fixed.** Total 0.2883 = cross-talk without noise 0.2581 + noise effect 0.0344; the noise itself grows 1.27x (code, tests, Fig. 3, report, slide 5). Not yet compared with the original PDF: set `course_pdf_exercises_checked` in `project_meta.json` once done. |
+| Exercise 3 error interpretation | **Fixed.** The total error VECTOR is the sum of a cross-talk vector (norm 0.2581) and a noise-effect vector (norm 0.0344); their norms do not add (0.2925 is not 0.2883; corrected 19 December 2026); the noise itself grows 1.27x (code, tests, Fig. 3, report, slide 5). Not yet compared with the original PDF: set `course_pdf_exercises_checked` in `project_meta.json` once done. |
 | Three numerical cutoffs | **Fixed.** plain `pinv` 1e-15 (sigma_min is 21x above), `matrix_rank` 6.2e-15 (3.4x above), our diagnostic 1e-10; code constants, facts, Fig. 13, report, slides, tests. Dependence weights corrected to n_j‖P_j‖ with the k-means caveat. |
 | Learning rate, "exact only", QR wording | **Fixed.** `error_correction_memory` refuses eta‖a‖² ≥ 2; correlation-memory and pseudo-inverse conditions qualified; QR helper documented. |
 | Grouped, PS4, best-method claims | **Fixed.** Grouped claims use means, per-seed counts and the paired spread (plain pinv beats nearest in 1/5 and 0/5 seeds); PS4 count labelled seed 0 only; pump-state explanation is a hypothesis; whole-vector claims replaced by the measured comparisons (0.000 for copying the clean cue; 0.367/0.369/0.373 with two hidden; 0.518 vs 0.519 at sigma 1). |

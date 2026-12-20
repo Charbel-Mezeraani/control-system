@@ -1,0 +1,38 @@
+{
+ "n_cycles": 2205,
+ "n_zero": 1238,
+ "share_zero": 0.5614512471655329,
+ "mean_zero_but_std_not": 0,
+ "by_cooler": {
+  "3": {
+   "n": 732,
+   "share_zero": 0.7896174863387978
+  },
+  "20": {
+   "n": 732,
+   "share_zero": 0.9016393442622951
+  },
+  "100": {
+   "n": 741,
+   "share_zero": 0.0
+  }
+ },
+ "cells": {
+  "zero_accepted": {
+   "n": 918,
+   "rmse": 0.3189246561561874
+  },
+  "zero_flagged": {
+   "n": 301,
+   "rmse": 0.6151305453910615
+  },
+  "nonzero_accepted": {
+   "n": 898,
+   "rmse": 0.9129451594402149
+  },
+  "nonzero_flagged": {
+   "n": 93,
+   "rmse": 1.8121951494659088
+  }
+ }
+}

@@ -224,7 +224,7 @@ def fig_exercise3(res, out):
     for xi, v in enumerate(vals):
         ax[2].text(xi, v + 0.008, f"{v:.3f}", ha="center", fontsize=8)
     ax[2].set_xticks(range(4)); ax[2].set_xticklabels(["input\n$\\|a_3'-a_3\\|$", "noise via $M$\n$\\|M(a_3'-a_3)\\|$", "clean recall\n$\\|Ma_3-b_3\\|$", "total recall\n$\\|Ma_3'-b_3\\|$"], fontsize=7)
-    ax[2].set_title(f"Total {e['output_error']:.3f} = cross-talk without noise {e['clean_recall_error']:.3f}\n+ effect of the noise {e['perturbation_only_output']:.3f} (the noise itself grows {e['perturbation_gain']:.2f}x)", fontsize=8.5)
+    ax[2].set_title(f"Error vector = cross-talk vector ({e['clean_recall_error']:.4f}) + noise vector ({e['perturbation_only_output']:.4f});\nnorms do not add: total {e['output_error']:.4f} < {e['clean_recall_error'] + e['perturbation_only_output']:.4f}. The noise itself grows {e['perturbation_gain']:.2f}x", fontsize=8)
     fig.tight_layout(); _save(fig, out, "fig2_chapter2_exercise3.png")
 
 

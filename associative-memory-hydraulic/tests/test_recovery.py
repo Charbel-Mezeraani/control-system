@@ -104,7 +104,9 @@ def test_the_callers_array_is_not_modified(model, Xtest):
 
 # ------------------------------------------------------------------------------------------------ the hidden truth never reaches the function
 def test_recover_has_no_parameter_for_the_truth():
-    assert list(inspect.signature(rec.recover).parameters) == ["model", "x", "missing"]
+    params = inspect.signature(rec.recover).parameters
+    assert list(params) == ["model", "x", "missing", "policy"]                   # the only extra parameter is the NAME of a decision policy, never data
+    assert params["policy"].default == rec.DEFAULT_POLICY and isinstance(rec.DEFAULT_POLICY, str)
 
 
 @pytest.mark.parametrize("filler", [np.nan, 0.0, 1e9, -3.5])
@@ -231,3 +233,117 @@ def test_the_bundle_is_what_the_current_code_builds_from_the_features():
     z = np.load(BUNDLE, allow_pickle=False)
     assert rec.RecoveryModel.from_arrays(z).model_id == m.model_id
     assert np.array_equal(z["heldout_X"], feats["X"][s.idx["test"]])
+
+
+# ------------------------------------------------------------------------------------------------ finite after conversion to physical units
+@pytest.mark.parametrize("bad_mean", [np.inf, -np.inf, np.nan])
+def test_an_estimate_that_is_infinite_in_physical_units_is_flagged_never_accepted(model, Xtest, bad_mean):
+    cue = _cue(Xtest[2], model, "TS3")
+    ok = rec.recover(model, cue, "TS3")
+    assert ok.status == "ACCEPT" and np.isfinite(ok.repaired).all()              # the same cue is fine with the real model
+    broken = copy.deepcopy(model)
+    _, h = broken.missing_features("TS3")
+    broken.mean[h[0]] = bad_mean                                                  # the standardized estimate stays finite; only the conversion to physical units overflows
+    r = rec.recover(broken, cue, "TS3")
+    assert r.status == "FLAG" and not r.accepted_replacement
+    assert any("not finite in physical units" in s for s in r.reasons)
+    assert r.repaired is None and not r.estimates                                  # nothing non-finite is handed out as a replacement
+    assert r.score == pytest.approx(ok.score)                                      # the gate score itself was fine and is still reported
+
+
+def test_an_accepted_result_never_contains_a_non_finite_missing_value(model, Xtest):
+    for sensor in model.sensors:
+        for i in range(0, len(Xtest), 17):
+            r = rec.recover(model, _cue(Xtest[i], model, sensor), sensor)
+            if r.status == "ACCEPT":
+                assert np.isfinite(r.repaired).all() and all(np.isfinite([e.mean, e.std]).all() and e.std >= 0 for e in r.estimates)
+
+
+# ------------------------------------------------------------------------------------------------ POST-HOC plausibility check: a pressure mean below minus one standard atmosphere
+def _accepted_ps4_case(model, Xtest):
+    for i in range(len(Xtest)):
+        r = rec.recover(model, _cue(Xtest[i], model, "PS4"), "PS4")
+        if r.status == "ACCEPT":
+            return i, r
+    pytest.skip("no accepted PS4 case in the synthetic test cycles")
+
+
+def _with_estimated_mean(model, x, sensor, target):
+    """A copy of the model whose estimate of `sensor`'s mean equals `target` (only the scaling of the HIDDEN mean feature moves: the observed cue, the ridge solution and the gate score are unchanged)."""
+    base = rec.recover(model, _cue(x, model, sensor), sensor)
+    im = model.names.index(f"{sensor}_mean")
+    shifted = copy.deepcopy(model)
+    shifted.mean[im] += target - base.estimates[0].mean
+    return shifted
+
+
+def test_a_pressure_mean_below_minus_one_atmosphere_is_flagged_with_a_reason_and_not_clamped(model, Xtest):
+    i, base = _accepted_ps4_case(model, Xtest)
+    low = _with_estimated_mean(model, Xtest[i], "PS4", -2.0)
+    r = rec.recover(low, _cue(Xtest[i], low, "PS4"), "PS4")
+    assert r.score == pytest.approx(base.score) and r.score <= r.threshold                 # the gate alone would have accepted it
+    assert r.status == "FLAG" and not r.accepted_replacement
+    assert any(rec.RANGE_REASON in s and "-2" in s for s in r.reasons)
+    assert r.estimates[0].mean == pytest.approx(-2.0) and r.repaired[low.names.index("PS4_mean")] == pytest.approx(-2.0)   # reported as computed
+    assert rec.PRESSURE_FLOOR_BAR == pytest.approx(-1.01325)
+
+
+def test_a_slightly_negative_pressure_mean_is_not_excluded_by_the_check(model, Xtest):
+    i, base = _accepted_ps4_case(model, Xtest)
+    for target in (-0.5, -1.0, 0.0, 7.0):
+        m = _with_estimated_mean(model, Xtest[i], "PS4", target)
+        r = rec.recover(m, _cue(Xtest[i], m, "PS4"), "PS4")
+        assert r.status == "ACCEPT" and not any(rec.RANGE_REASON in s for s in r.reasons), target
+
+
+def test_the_pressure_check_applies_to_pressures_only_and_to_the_mean_only(model, Xtest):
+    low = _with_estimated_mean(model, Xtest[2], "TS3", -50.0)                              # a temperature: no floor is claimed
+    r = rec.recover(low, _cue(Xtest[2], low, "TS3"), "TS3")
+    assert r.estimates[0].mean == pytest.approx(-50.0) and not any(rec.RANGE_REASON in s for s in r.reasons)
+    for sensor in ("PS1", "PS2", "PS3", "PS5", "PS6"):                                     # every sensor in bar gets the same floor
+        m = _with_estimated_mean(model, Xtest[2], sensor, -3.0)
+        assert any(rec.RANGE_REASON in s for s in rec.recover(m, _cue(Xtest[2], m, sensor), sensor).reasons), sensor
+
+
+@pytest.mark.skipif(not BUNDLE.exists(), reason="prepared demo bundle not present")
+def test_the_real_ps4_example_is_flagged_for_two_reasons_and_ts3_is_unchanged():
+    z = np.load(BUNDLE, allow_pickle=False)
+    m = rec.RecoveryModel.from_arrays(z)
+    X = z["heldout_X"]
+    r4 = rec.recover(m, rec.cycle_cue(X[0], m.missing_features("PS4")[1]), "PS4")
+    assert r4.status == "FLAG" and any("gate score" in s for s in r4.reasons) and any(rec.RANGE_REASON in s for s in r4.reasons) and r4.estimates[0].mean == pytest.approx(-5.2084, abs=1e-3)
+    r3 = rec.recover(m, rec.cycle_cue(X[405], m.missing_features("TS3")[1]), "TS3")
+    assert r3.status == "ACCEPT" and r3.reasons == ()
+
+
+# ------------------------------------------------------------------------------------------------ traceability: model_id names the stored model, the policy names the decision rules
+def test_the_result_names_the_decision_policy_separately_from_the_model(model, Xtest):
+    i, base = _accepted_ps4_case(model, Xtest)
+    low = _with_estimated_mean(model, Xtest[i], "PS4", -2.0)                 # same fitted memory and threshold apart from the scaling of the hidden mean
+    v1 = rec.recover(low, _cue(Xtest[i], low, "PS4"), "PS4", policy=rec.POLICY_V1)
+    v2 = rec.recover(low, _cue(Xtest[i], low, "PS4"), "PS4", policy=rec.POLICY_V2)
+    default = rec.recover(low, _cue(Xtest[i], low, "PS4"), "PS4")
+    assert (v1.policy, v2.policy, default.policy) == (rec.POLICY_V1, rec.POLICY_V2, rec.DEFAULT_POLICY) and rec.POLICY_V1 != rec.POLICY_V2
+    assert v1.model_id == v2.model_id == low.model_id and v1.threshold == v2.threshold and v1.score == pytest.approx(v2.score)    # same stored model, same gate
+    assert v1.status == "ACCEPT" and not any(rec.RANGE_REASON in r for r in v1.reasons)                                   # policy v1 has no pressure floor
+    assert v2.status == "FLAG" and any(rec.RANGE_REASON in r for r in v2.reasons) and default.status == "FLAG"            # policy v2 does
+    assert v1.estimates[0].mean == pytest.approx(v2.estimates[0].mean)                                                     # the estimator is identical
+    assert rec.POLICY_V1 != low.model_id and "policy" not in low.config()                                                  # model_id / config describe parameters only
+
+
+def test_an_unknown_policy_is_refused_and_early_flags_carry_the_policy(model, Xtest):
+    with pytest.raises(rec.RecoveryInputError):
+        rec.recover(model, _cue(Xtest[0], model, "TS3"), "TS3", policy="validity-v0")
+    x = _cue(Xtest[0], model, "TS3")
+    x[0] = np.nan
+    r = rec.recover(model, x, "TS3", policy=rec.POLICY_V1)
+    assert r.status == "FLAG" and r.policy == rec.POLICY_V1
+
+
+def test_the_floor_reason_states_its_assumption(model, Xtest):
+    i, _ = _accepted_ps4_case(model, Xtest)
+    low = _with_estimated_mean(model, Xtest[i], "PS4", -2.0)
+    r = rec.recover(low, _cue(Xtest[i], low, "PS4"), "PS4")
+    text = " ".join(r.reasons)
+    assert "assumed floor" in text and "assumption" in text and "gauge" in text and "not documented" in text
+    assert "impossible" not in " ".join(x for x in r.reasons if rec.RANGE_REASON in x)           # never claims physical impossibility

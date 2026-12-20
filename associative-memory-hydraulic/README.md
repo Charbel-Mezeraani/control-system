@@ -10,10 +10,10 @@ not a tested real-time controller and not a claim about deployed reliability. An
 ## Current project status
 
 Code, results, report and slides are regenerated from one source tree (Python 3.12.10, NumPy 2.4.6, pandas 2.3.3, scikit-learn 1.7.2, Matplotlib 3.10.0; the exact environment is in
-[requirements-tested.txt](requirements-tested.txt)): 91 tests pass (61 course and experiment tests plus 30 for the runtime recovery and live demo). The headline table of the earlier saved run is reproduced exactly (`summary.csv`, 222 rows, difference 0.0).
+[requirements-tested.txt](requirements-tested.txt)): 122 tests pass (61 course and experiment tests, 45 for the runtime recovery and live demo, 8 for the report and talk files, 8 for the defense guide). The headline table of the earlier saved run is reproduced exactly (`summary.csv`, 222 rows, difference 0.0).
 The QA blockers are addressed (see "QA status" in [PROJECT_STATUS_AND_NEXT_STEPS.md](PROJECT_STATUS_AND_NEXT_STEPS.md)); two added experiments were specified in [EXPERIMENT_PLAN.md](EXPERIMENT_PLAN.md)
-before their scores existed. **Still for the authors to complete, because only they can do it truthfully:** names, date, individual contributions and the AI-assistance statement
-(fill [project_meta.json](project_meta.json); the builders print "NOT FINAL" until then), and the comparison of the Chapter 2 exercise values with the original course PDF (set
+before their scores existed. **Still for the authors to complete, because only they can do it truthfully:** submission date, individual contributions and the AI-assistance statement
+(fill [project_meta.json](project_meta.json); the names are filled; the builders print "NOT FINAL" until the rest is), and the comparison of the Chapter 2 exercise values with the original course PDF (set
 `course_pdf_exercises_checked` to true afterwards).
 
 ## What is here
@@ -35,7 +35,15 @@ before their scores existed. **Still for the authors to complete, because only t
 | `demo/offline_demo.py` | static fallback: prints the saved values of one held-out case (no data, no training, no internet) |
 | `tests/` | the test suite (mathematics, no leakage, identical validation cues, gate score and threshold, real-cycle keys, fair corruption, reproducibility) |
 | `results/` | `results.json`, `summary.csv`, `paired.csv`, `raw_records.csv`, `svd_cutoff.csv`, `gate_*.csv`, `key_choice_main.csv`, `demo_case.json`, `demo_transcript_*.txt`, `figures/` (generated) |
-| `report/`, `slides/` | the report and the presentation, built from the results files |
+| `TECHNICAL_DEFENSE_GUIDE.md` | **study guide for the oral defense** (outside the report): code map, symbols, every method step by step, a numerical trace, design choices and failures, 35 likely questions with answers, a 15-minute two-speaker route; `tests/test_defense_guide.py` keeps it consistent with the code and results |
+| `report/walkthrough.py`, `src/gate_calibration.py` | the step-by-step trace of one cycle (asserted equal to `recover()`), and the gate-threshold calibration record with its no-leakage checks (`results/gate_calibration.json`) |
+| `src/negative_mean_check.py` | **post-hoc, exploratory** diagnostic of negative estimated MEANS (PS4 only), under decision policy `validity-v1` (before) and `validity-v2+assumed-pressure-floor` (after), by band; writes `results/negative_mean_diagnostic.json`. The v2 floor, −1.01325 bar, is an **assumption** (a gauge sensor at standard atmosphere), not a guaranteed limit: the dataset does not say whether PS4 is gauge or absolute, and estimates between the floor and 0 still receive ACCEPT (131 ordinary, 71 grouped). `model_id` identifies the stored model only; `RecoveryResult.policy` names the decision rules |
+| `src/ps4_zero_state.py` | why PS4 is the hardest sensor: it reads exactly zero (mean and std) in 56% of cycles, tied to the cooler condition; writes `results/ps4_zero_state.json` |
+| `report/build_report.py`, `report/report.docx`, `report/report.pdf` | **the submission report**: eight-page limit, two-column IEEE-style (currently 6 pages), written as a systems paper about the supervisory recovery module: block cards, a traced measured cycle, the memories and the mask-aware extension, gate calibration, evidence, failure handling. Every number comes from `results/` via `report/claims.py` (asserts each qualitative claim) and `report/livenums.py` (runs the real `recover()`); figures from `report/ieee_figures.py` |
+| `report/build_report_extended.py`, `report/report_extended.docx` | the long technical write-up with every sweep (about 21 pages), kept as an appendix |
+| `slides/build_slides.py`, `slides/presentation_navy_final.pptx`, `slides/navy_figures.py`, `slides/navykit.py` | **the main talk (navy theme)**: 11 slides in a fixed order (title, problem, solution, architecture, course memories, mask-aware reconstruction, decision logic, simulation protocol, live demo, evidence and failure, conclusion), planned 10:00 inside a 12:00 limit; slides 4–7 are the technical center; speaker notes carry timings and an A/B split. The earlier light version is `slides/build_slides_light.py` → `slides/presentation.pptx` (with `slide_figures.py`, `slidekit.py`) |
+| `slides/build_backup.py`, `slides/presentation_backup.pptx` | the **technical backup** as a separate deck (ridge derivation, gate numbers, PS4 and the assumed pressure floor, Exercise 3, sweeps, numerical rank, grouped split, real-cycle keys, limits, reproducibility, data overview) |
+| `slides/build_slides_extended.py`, `slides/presentation_extended.pptx` | the 25-slide deck with every sweep |
 
 ## Run it
 
@@ -57,6 +65,12 @@ python -m pytest tests -q
 python -I demo/offline_demo.py                  # static fallback
 python demo/live_demo.py                        # live recovery, then reveal (needs numpy; plain python, because -I ignores user-site packages)
 python src/recovery_audit.py                    # runtime path vs the saved benchmark (about 1 minute)
+python src/ps4_zero_state.py                    # the PS4 zero-state analysis (about 1 minute)
+python report/ieee_figures.py                   # the report's column-width figures
+python report/build_report.py                    # report.docx (then export to PDF and count the pages)
+python slides/navy_figures.py                   # navy slide diagrams and charts
+python slides/build_slides.py                   # presentation_navy_final.pptx (11 main slides)
+python slides/build_backup.py                   # presentation_backup.pptx (technical backup)
 ```
 `-I` runs Python in isolated mode, which ignores user-site packages: install the requirements into the active environment (a virtual environment), not with `pip install --user`. The zip's SHA-256 we used is
 `24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2`. Large raw data stays out of Git (`.gitignore`). Generated files that the submission needs and that Git must track:
@@ -77,7 +91,7 @@ A second comparison replaces the nine centroids by the nearest nine real trainin
 - Within one seed and split type, every sweep (q, similarity, noise, rank, key choice, gate) reuses the same test cohort and the failure case is picked from test outcomes, so those analyses are descriptive or exploratory. Test cohorts differ between seeds (two ordinary splits share 79 to 101 test cycles) and between ordinary and grouped splits. The main settings were not pre-registered; λ, the truncation rank and the gate threshold are chosen on validation cycles only.
 - 5 seeds describe consistency of the sign; they are not a significance test or independent evidence.
 - The stored centroids are **linearly dependent by construction** (the scaler is fitted on the training cycles and each key is a cluster mean, so Σ nⱼ‖Pⱼ‖Aⱼ = 0 up to the k-means tolerance): numerical rank q − 1. `numpy.linalg.matrix_rank` (cutoff max(p,q)·ε ≈ 6.2e-15) and plain `numpy.linalg.pinv` (default rcond 1e-15) both keep a rounding-level singular value (about 2e-14); our own 1e-10 diagnostic tolerance does not. The report (Section 3.9) analyses this; real-cycle keys remove it (Section 3.11).
-- The gate separates accepted from flagged cases on average but ranks individual cases weakly, gives almost no assurance for PS4, and cannot tell noise from unfamiliarity.
+- The gate separates accepted from flagged cases on average but ranks individual cases weakly, gives almost no assurance for PS4 (PS4 reads exactly zero in 56% of cycles, 0% at full cooler efficiency; accepted ridge errors are 0.32 when the truth is zero and 0.91 when it is not, see `results/ps4_zero_state.json`), and cannot tell noise from unfamiliarity.
 - The course PDF is Professor Kanaan's Chapter 2 (slides 3–18). Exercise 3 (slides 17–18) is reproduced from our transcription, which has **not yet been compared with the original PDF**; Exercise 1 (slide 15) has no printed solution, so our values need a hand derivation. The 2021 exam Exercice 4 is a supplement.
 - Numbers that depend on rounding (the computed pseudo-inverse residual, the condition number) change in later digits with the library versions.
 

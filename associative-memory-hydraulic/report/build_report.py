@@ -1,717 +1,571 @@
-"""Builds report/report.docx from the results files. Run: python -I report/build_report.py
+"""Builds report/report.docx: the eight-page, two-column, IEEE-style submission report. Run: python report/build_report.py   (then export to PDF and count the pages; see FINAL_QA_AND_HANDOFF.md)
 
-Every number is read from results/; each qualitative claim is asserted against the data first (see resultdata.check). Names, date, contributions and the AI statement come from
-project_meta.json and are never invented: while a field is empty the report keeps a visible placeholder and this script prints NOT FINAL."""
+Every number is read from results/ (claims.py asserts each qualitative claim against the data first). The live-example numbers are computed by running the real recover() on the saved bundle.
+Names, date, contributions and the AI statement come from project_meta.json and are never invented: while a field is empty the report keeps a visible placeholder and this script prints NOT FINAL.
+The long technical write-up with every sweep is report/build_report_extended.py (report_extended.docx).
+"""
 import datetime as dt
+import json
+import re
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "src"))
 
 import numpy as np  # noqa: E402
 from docx import Document  # noqa: E402
+from docx.enum.section import WD_SECTION  # noqa: E402
 from docx.enum.table import WD_TABLE_ALIGNMENT  # noqa: E402
-from docx.enum.text import WD_ALIGN_PARAGRAPH  # noqa: E402
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT  # noqa: E402
 from docx.oxml import OxmlElement  # noqa: E402
 from docx.oxml.ns import qn  # noqa: E402
-from docx.shared import Cm, Pt, RGBColor  # noqa: E402
+from docx.shared import Inches, Pt, RGBColor  # noqa: E402
 
 import resultdata as R  # noqa: E402
-from resultdata import NAME, cell, check, f3, paired, pm  # noqa: E402
+from claims import *  # noqa: E402,F401,F403  (all numbers and claim checks)
+from claims import G, GP, e3, ps4g, sens, smax, noise, noise0, m1, m2, p_pn1, p_rn1, p_rp1, p_ep1, rank8_k1, FR, KD, pct  # noqa: E402,F401
+from recovery import RecoveryModel, cycle_cue, recover  # noqa: E402
 
-FIG = R.ROOT / "results" / "figures"
+ROOT = R.ROOT
+FIG = ROOT / "results" / "figures"
+TITLE = "Associative Memory for Recovering Missing Hydraulic Sensor Readings"
+FONT = "Times New Roman"
+COLW = 3.5                                              # inches: one column of the two-column body
+
+from livenums import *  # noqa: E402,F401,F403  (AUD, aud, LAT_INF, LAT_PREP, MODEL, HELD, LIVE, PS4)
+from livenums import AUD, aud, LAT_INF, LAT_PREP, LIVE, PS4, MODEL, HELD  # noqa: E402
+
+# ------------------------------------------------------------------------------------------------ document set-up
 doc = Document()
-for s in doc.sections:
-    s.left_margin = s.right_margin = Cm(2.3)
-    s.top_margin = s.bottom_margin = Cm(2.2)
+sec = doc.sections[0]
+sec.page_width, sec.page_height = Inches(8.5), Inches(11)
+sec.left_margin = sec.right_margin = Inches(0.62)
+sec.top_margin, sec.bottom_margin = Inches(0.7), Inches(0.85)
 st = doc.styles["Normal"]
-st.font.name, st.font.size = "Calibri", Pt(11)
-for lvl, size in ((1, 16), (2, 13), (3, 11.5)):
-    h = doc.styles[f"Heading {lvl}"]
-    h.font.name, h.font.size, h.font.color.rgb = "Calibri", Pt(size), RGBColor(0x1F, 0x3A, 0x5F)
-fig_no = [0]
-tab_no = [0]
-TITLE = "Associative Memory for Recovering Missing Hydraulic Sensor Readings, and Flagging Cues It Does Not Recognise"
-cp = doc.core_properties                                   # document properties: no library defaults, no 2013 dates
+st.font.name, st.font.size = FONT, Pt(10)
+st.element.rPr.rFonts.set(qn("w:eastAsia"), FONT)
+st.paragraph_format.space_after = Pt(0)
+st.paragraph_format.space_before = Pt(0)
+st.paragraph_format.line_spacing = 1.0
+for name, size in (("Heading 1", 10), ("Heading 2", 10), ("Heading 3", 10)):
+    h_ = doc.styles[name]
+    h_.font.name, h_.font.size, h_.font.bold, h_.font.color.rgb = FONT, Pt(size), False, RGBColor(0, 0, 0)
+    h_.element.rPr.rFonts.set(qn("w:ascii"), FONT); h_.element.rPr.rFonts.set(qn("w:hAnsi"), FONT)
+    h_.paragraph_format.keep_with_next = True
+    for att in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+        h_.element.rPr.rFonts.attrib.pop(qn("w:" + att), None)
+doc.styles["Heading 1"].paragraph_format.space_before, doc.styles["Heading 1"].paragraph_format.space_after = Pt(8), Pt(3)
+doc.styles["Heading 2"].paragraph_format.space_before, doc.styles["Heading 2"].paragraph_format.space_after = Pt(5), Pt(2)
+cp = doc.core_properties
 cp.title, cp.subject, cp.author, cp.last_modified_by = TITLE, "Memory neural networks (linear associative memories), AI Based Control Systems", (R.AUTHORS if R.AUTHORS != R.PLACEHOLDER_AUTHORS else ""), ""
 cp.created = cp.modified = dt.datetime.now()
 cp.comments, cp.keywords = "Built by report/build_report.py from results/", "associative memory, pseudo-inverse, sensor recovery, hydraulic test rig"
 
+TOKENS = re.compile(r"(\[b\]|\[/b\]|\[i\]|\[/i\]|_‹[^›]*›|\^‹[^›]*›)")
 
-def para(text, bold=False, italic=False, size=None, align=None, space_after=6):
-    p = doc.add_paragraph()
-    r = p.add_run(text)
-    r.bold, r.italic = bold, italic
-    if size:
-        r.font.size = Pt(size)
-    if align:
-        p.alignment = align
-    p.paragraph_format.space_after = Pt(space_after)
+
+def fill(p, text, size=None, base_italic=False, font=None):
+    """Add `text` to paragraph p. Markup: [b]..[/b] bold, [i]..[/i] italic, _‹x› subscript, ^‹x› superscript."""
+    b = i = False
+    for tok in TOKENS.split(text):
+        if tok == "[b]": b = True
+        elif tok == "[/b]": b = False
+        elif tok == "[i]": i = True
+        elif tok == "[/i]": i = False
+        elif tok:
+            sub, sup = tok.startswith("_‹"), tok.startswith("^‹")
+            r = p.add_run(tok[2:-1] if (sub or sup) else tok)
+            r.bold, r.italic = b, (i or base_italic)
+            if sub:
+                r.font.subscript = True
+            if sup:
+                r.font.superscript = True
+            if size:
+                r.font.size = Pt(size)
+            if font:
+                r.font.name = font
     return p
 
 
-def rich(parts, space_after=6):
-    """parts: list of (text, 'b'|'i'|'') tuples in one paragraph."""
+def para(text, size=None, align=WD_ALIGN_PARAGRAPH.JUSTIFY, after=3, indent=True, italic=False, keep_next=False):
     p = doc.add_paragraph()
-    for t, f in parts:
-        r = p.add_run(t)
-        r.bold, r.italic = "b" in f, "i" in f
-    p.paragraph_format.space_after = Pt(space_after)
+    p.alignment = align
+    p.paragraph_format.space_after = Pt(after)
+    if indent:
+        p.paragraph_format.first_line_indent = Inches(0.17)
+    p.paragraph_format.keep_with_next = keep_next
+    fill(p, text, size, italic)
     return p
 
 
-def bullet(text, level=0):
-    p = doc.add_paragraph(style="List Bullet")
-    p.add_run(text)
-    p.paragraph_format.space_after = Pt(2)
-    return p
-
-
-def eq(text):
-    p = doc.add_paragraph()
-    r = p.add_run(text)
-    r.font.name, r.italic = "Cambria Math", True
+def h1(text):
+    p = doc.add_paragraph(style="Heading 1")
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_after = Pt(4)
+    r = p.add_run(text.upper())
+    r.font.size, r.font.name = Pt(9.5), FONT
+    return p
 
 
-def shade(cell_, hex_):
+def h2(text):
+    p = doc.add_paragraph(style="Heading 2")
+    r = p.add_run(text)
+    r.italic, r.font.name = True, FONT
+    return p
+
+
+def eq(text, number):
+    p = doc.add_paragraph()
+    p.paragraph_format.tab_stops.add_tab_stop(Inches(COLW / 2), WD_TAB_ALIGNMENT.CENTER)
+    p.paragraph_format.tab_stops.add_tab_stop(Inches(COLW), WD_TAB_ALIGNMENT.RIGHT)
+    p.paragraph_format.space_after = Pt(3)
+    p.paragraph_format.space_before = Pt(1)
+    p.add_run("\t")
+    fill(p, text, font="Cambria Math", base_italic=True)
+    p.add_run(f"\t({number})")
+    return p
+
+
+def border(cell_, **kw):
     tcPr = cell_._tc.get_or_add_tcPr()
-    sh = OxmlElement("w:shd")
-    sh.set(qn("w:val"), "clear"); sh.set(qn("w:color"), "auto"); sh.set(qn("w:fill"), hex_)
-    tcPr.append(sh)
+    b = OxmlElement("w:tcBorders")
+    for edge, sz in kw.items():
+        e = OxmlElement(f"w:{edge}")
+        e.set(qn("w:val"), "single"); e.set(qn("w:sz"), str(sz)); e.set(qn("w:color"), "000000")
+        b.append(e)
+    tcPr.append(b)
 
 
-def table(rows, header, caption, widths=None, font=9):
+tab_no, fig_no = [0], [0]
+ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII"]
+
+
+def table(rows, header, caption, widths, font=7.5, bold_rows=(), left=False):
     tab_no[0] += 1
     cap = doc.add_paragraph()
-    r = cap.add_run(f"Table {tab_no[0]}. {caption}")
-    r.bold, r.font.size = True, Pt(9.5)
-    cap.paragraph_format.keep_with_next = True
+    cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    cap.paragraph_format.space_before, cap.paragraph_format.space_after, cap.paragraph_format.keep_with_next = Pt(4), Pt(2), True
+    r = cap.add_run(f"TABLE {ROMAN[tab_no[0] - 1]}")
+    r.font.size = Pt(8)
+    cap2 = doc.add_paragraph()
+    cap2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    cap2.paragraph_format.space_after, cap2.paragraph_format.keep_with_next = Pt(2), True
+    fill(cap2, caption, 8)
     t = doc.add_table(rows=1, cols=len(header))
-    t.style = "Table Grid"
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
-    for i, h in enumerate(header):
+    t.autofit = False
+    for i, h_ in enumerate(header):
         c = t.rows[0].cells[i]
         c.text = ""
-        run = c.paragraphs[0].add_run(h)
-        run.bold, run.font.size = True, Pt(font)
-        shade(c, "DCE6F1")
-    trPr = t.rows[0]._tr.get_or_add_trPr()                  # the header row repeats if the table continues on the next page
-    hdr = OxmlElement("w:tblHeader"); hdr.set(qn("w:val"), "true"); trPr.append(hdr)
-    for row in rows:
-        r_ = t.add_row()
-        cs = OxmlElement("w:cantSplit"); cs.set(qn("w:val"), "true"); r_._tr.get_or_add_trPr().append(cs)   # a row is never cut by a page break
-        for i, v in enumerate(row):
-            r_.cells[i].text = ""
-            run = r_.cells[i].paragraphs[0].add_run(str(v))
+        pr = c.paragraphs[0]
+        pr.alignment = WD_ALIGN_PARAGRAPH.LEFT if (i == 0 or left) else WD_ALIGN_PARAGRAPH.CENTER
+        fill(pr, f"[b]{h_}[/b]")
+        for run in pr.runs:
             run.font.size = Pt(font)
-    if widths:
-        for row in t.rows:
-            for i, w in enumerate(widths):
-                row.cells[i].width = Cm(w)
-    doc.add_paragraph().paragraph_format.space_after = Pt(2)
+        border(c, top=8, bottom=4)
+    trPr = t.rows[0]._tr.get_or_add_trPr()
+    hdr = OxmlElement("w:tblHeader"); hdr.set(qn("w:val"), "true"); trPr.append(hdr)
+    for ri, row in enumerate(rows):
+        r_ = t.add_row()
+        cs = OxmlElement("w:cantSplit"); cs.set(qn("w:val"), "true"); r_._tr.get_or_add_trPr().append(cs)
+        for i, v in enumerate(row):
+            c = r_.cells[i]
+            c.text = ""
+            pr = c.paragraphs[0]
+            pr.alignment = WD_ALIGN_PARAGRAPH.LEFT if (i == 0 or left) else WD_ALIGN_PARAGRAPH.CENTER
+            fill(pr, f"[b]{v}[/b]" if ri in bold_rows else str(v))
+            for run in pr.runs:
+                run.font.size = Pt(font)
+            if ri == len(rows) - 1:
+                border(c, bottom=8)
+    tbl = t._tbl                                                    # fixed layout with explicit grid and total width: Word and LibreOffice then agree on the column widths
+    for gc, w in zip(tbl.tblGrid.findall(qn("w:gridCol")), widths):
+        gc.set(qn("w:w"), str(int(round(w * 1440))))
+    tblPr = tbl.tblPr
+    for old in tblPr.findall(qn("w:tblW")) + tblPr.findall(qn("w:tblLayout")):
+        tblPr.remove(old)
+    tw = OxmlElement("w:tblW"); tw.set(qn("w:w"), str(int(round(sum(widths) * 1440)))); tw.set(qn("w:type"), "dxa"); tblPr.append(tw)
+    lay = OxmlElement("w:tblLayout"); lay.set(qn("w:type"), "fixed"); tblPr.append(lay)
+    mar = OxmlElement("w:tblCellMar")
+    for edge in ("left", "right"):
+        e = OxmlElement(f"w:{edge}"); e.set(qn("w:w"), "40"); e.set(qn("w:type"), "dxa"); mar.append(e)
+    tblPr.append(mar)
+    for row in t.rows:
+        for i, w in enumerate(widths):
+            row.cells[i].width = Inches(w)
+        for c in row.cells:
+            for pp in c.paragraphs:
+                pp.paragraph_format.space_after = Pt(0)
+    sp = doc.add_paragraph()
+    sp.paragraph_format.space_after = Pt(3)
+    for run in sp.runs:
+        run.font.size = Pt(2)
+    return t
 
 
-def figure(name, caption, width=15.5):
+def figure(name, caption, width=3.4):
     fig_no[0] += 1
-    doc.add_picture(str(FIG / name), width=Cm(width))
-    doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
-    doc.paragraphs[-1].paragraph_format.keep_with_next = True      # a figure stays with its caption
+    doc.add_picture(str(FIG / name), width=Inches(width))
+    p = doc.paragraphs[-1]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.keep_with_next = True
+    p.paragraph_format.space_before = Pt(3)
     cap = doc.add_paragraph()
-    r = cap.add_run(f"Figure {fig_no[0]}. {caption}")
-    r.italic, r.font.size = True, Pt(9.5)
-    cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    cap.paragraph_format.space_after = Pt(8)
+    cap.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    cap.paragraph_format.space_after = Pt(5)
+    fill(cap, f"Fig. {fig_no[0]}. {caption}", 8)
 
 
-def pct(x, d=0):
-    return f"{x:.{d}%}"
+def two_columns():
+    s = doc.add_section(WD_SECTION.CONTINUOUS)
+    cols = OxmlElement("w:cols")
+    cols.set(qn("w:num"), "2"); cols.set(qn("w:space"), "360")
+    s._sectPr.append(cols)
 
 
-# ---------------------------------------------------------------------------------------------------------------- numbers and claims
-FAIL = R.FAIL
-K = R.CFG["k_per_state"]
-q0 = R.F0["q"]
-m1 = {m: cell("main", m, "masked_rmse", k=1) for m in R.METHODS}
-m2 = {m: cell("main", m, "masked_rmse", k=2) for m in R.METHODS}
-f0 = {m: cell("main", m, "full_rmse", k=0) for m in R.METHODS}
-f2 = {m: cell("main", m, "full_rmse", k=2) for m in R.METHODS}
-p_pn1 = paired("main", 1, 0.0, "masked_rmse", "pseudo_inverse", "nearest_prototype")
-p_pn2 = paired("main", 2, 0.0, "masked_rmse", "pseudo_inverse", "nearest_prototype")
-p_rn1 = paired("main", 1, 0.0, "masked_rmse", "masked_ridge", "nearest_prototype")
-p_rp1 = paired("main", 1, 0.0, "masked_rmse", "masked_ridge", "pseudo_inverse")
-p_ep1 = paired("main", 1, 0.0, "masked_rmse", "error_correction", "pseudo_inverse")
-p_cz1 = paired("main", 1, 0.0, "masked_rmse", "correlation", "zero_fill")
-check(p_pn1["wins"] == 0 and p_pn2["wins"] == 0, "the pseudo-inverse memory is worse than the nearest stored signature on the hidden sensors in every seed")
-check(p_rn1["wins"] == R.SEEDS and p_rp1["wins"] == R.SEEDS, "the mask-aware ridge is better than the nearest signature and the pseudo-inverse in every seed")
-check(p_ep1["wins"] == R.SEEDS, "error correction is better than the pseudo-inverse in every seed")
-check(p_cz1["wins"] == 0 and m1["correlation"] > m1["zero_fill"], "the correlation memory is worse than zero fill")
-check(m1["pseudo_inverse"] < m1["zero_fill"] and m1["nearest_prototype"] < m1["zero_fill"], "memories and the baseline beat zero fill")
-check(f0["zero_fill"] == 0.0, "with nothing hidden and no noise, copying the cue has zero error")
+import walkthrough as W  # noqa: E402
+from recovery import chapter2_comparison  # noqa: E402
 
-noise = {s: {m: cell("noise", m, "masked_rmse", k=1, sigma=s) for m in R.METHODS} for s in R.CFG["noise_levels"]}
-noise0 = {s: {m: cell("noise", m, "full_rmse", k=0, sigma=s) for m in R.METHODS} for s in R.CFG["noise_levels"]}
-smax = max(R.CFG["noise_levels"])
-check(noise[smax]["pseudo_inverse"] > noise[0.0]["pseudo_inverse"] and (noise[smax]["pseudo_inverse"] - noise[0.0]["pseudo_inverse"]) > 2 * (noise[smax]["nearest_prototype"] - noise[0.0]["nearest_prototype"]),
-      "noise hurts the pseudo-inverse memory more than the nearest signature")
-check(noise0[smax]["pseudo_inverse"] < noise0[smax]["zero_fill"], "the pseudo-inverse memory removes part of the noise")
-best_denoisers = sorted((m for m in R.METHODS if m not in ("zero_fill", "correlation")), key=lambda m: noise0[smax][m])[:2]
-check(set(best_denoisers) == {"masked_ridge", "nearest_prototype"} and abs(noise0[smax]["masked_ridge"] - noise0[smax]["nearest_prototype"]) < 0.005,
-      "with nothing hidden at the largest noise, the mask-aware ridge and the nearest signature are within 0.005 of each other and lowest")
-check(f2["error_correction"] < f2["zero_fill"] < f2["pseudo_inverse"] and f2["pseudo_inverse"] - f2["error_correction"] < 0.01, "with two hidden sensors the whole-vector errors of the memories are about the zero-fill error")
-
-qs = sorted(set(R.S[R.S.experiment == "q_sweep"].q))
-qs_pinv = {q: cell("q_sweep", "pseudo_inverse", "masked_rmse", k=1, q=q) for q in qs}
-qs_near = {q: cell("q_sweep", "nearest_prototype", "masked_rmse", k=1, q=q) for q in qs}
-qs_ridge = {q: cell("q_sweep", "masked_ridge", "masked_rmse", k=1, q=q) for q in qs}
-qs_corr = {q: cell("q_sweep", "correlation", "masked_rmse", k=1, q=q) for q in qs}
-best_q_pinv = min(qs_pinv, key=qs_pinv.get)
-check(qs_pinv[max(qs)] > qs_pinv[best_q_pinv] + 0.1 and best_q_pinv < max(qs), "the pseudo-inverse memory gets worse when q grows")
-check(qs_corr[max(qs)] > qs_corr[9] > 1.0, "the correlation memory gets worse with more stored patterns")
-check(max(qs) < R.F0["p"], "the largest q stays below p, so A A^+ never reaches the identity")
-
-blends = R.CFG["similarity_blend"]
-sim_pinv = [cell("similarity", "pseudo_inverse", "masked_rmse", k=1, blend=b) for b in blends]
-sim_near = [cell("similarity", "nearest_prototype", "masked_rmse", k=1, blend=b) for b in blends]
-sim_corr = [cell("similarity", "correlation", "masked_rmse", k=1, blend=b) for b in blends]
-sim_ec = [cell("similarity", "error_correction", "masked_rmse", k=1, blend=b) for b in blends]
-sim_x = [R.S[(R.S.experiment == "similarity") & (R.S.blend == b) & (R.S.method == "pseudo_inverse")].mean_similarity.iloc[0] for b in blends]
-check(max(sim_pinv) - min(sim_pinv) < 0.05, "the computed pseudo-inverse errors stay close across key similarities")
-check(all(a < b for a, b in zip(sim_near, sim_near[1:])), "the nearest-signature baseline gets worse as the keys become similar")
-check(min(sim_corr) > 1.0, "the correlation memory stays bad at every similarity")
-
-# grouped holdout: the comparison is made with means, per-seed counts and the paired spread (not with 'never')
-GM = ("zero_fill", "nearest_prototype", "pseudo_inverse", "masked_ridge")
-gr = {(m, k): (cell("main", m, "masked_rmse", k=k), cell("grouped", m, "masked_rmse", k=k)) for m in GM for k in (1, 2)}
-check(all(g > r for r, g in gr.values()), "on average every method has the larger hidden-feature error on the grouped holdout")
+# ------------------------------------------------------------------------------------------------ the traced examples and the calibration record (each asserted against the real program)
+_m, _X, _ids, _prof = W.load()
+T3, T4 = W.trace(_m, _X, 405, "TS3"), W.trace(_m, _X, 0, "PS4")
+GCAL = json.loads((ROOT / "results" / "gate_calibration.json").read_text(encoding="utf-8"))
+check(GCAL["checks"]["all_equal"], "the threshold does not depend on test cycles or on hidden values (gate_calibration.json)")
+_row0 = next(r for r in GCAL["rows"] if r["split"] == "random" and r["seed"] == 0)
+check(abs(_row0["tau"] - MODEL.tau) < 1e-12 and _row0["n_val_scores"] == _row0["n_val"] * _row0["n_masks"] == 6160, "the calibration record is the bundle's threshold and 440 x 14 validation scores")
+check(abs(T3["score"] - LIVE["TS3"]["res"].score) < 1e-12 and abs(T4["score"] - LIVE["PS4"]["res"].score) < 1e-12 and T3["status"] == "ACCEPT" and T4["status"] == "FLAG", "the traced examples are the live examples")
+check(sorted({f["lambda"] for f in R.FACTS_ALL}) == [0.1], "lambda = 0.1 in all ten setups")
+SINGLE = sum(1 for f in R.FACTS_ALL if f["split"] == "random" and f["singleton_clusters"] > 0)
+check(SINGLE == 3, "one stored pattern is a single training cycle in three of the five ordinary-split setups")
+check(T4["c_norm"] > 5 * T3["c_norm"] and T4["fit_rmse_obs"] > 10 * T3["fit_rmse_obs"] and T3["eig_G"][0] < 1e-3, "the PS4 cue needs a far larger mixture and fits its observed part far worse; A_O'A_O is singular")
+check(T4["est"][0] < 0 and T4["truth"][0] == 0.0, "the PS4 estimate is a negative mean pressure although the measured mean is zero")
+COR = R.F0["stored_key_recall_error"]["correlation"]
+check(COR > 5 and R.F0["mean_abs_similarity"] > 0.4 and R.F0["max_abs_similarity"] > 0.95, "the stored keys are far from orthogonal and the correlation memory cannot recall them")
+SAMP = R.RES["dataset"]["samples_per_cycle"]
+check(SAMP["PS4"] == 6000 and SAMP["FS1"] == 600 and SAMP["TS3"] == 60 and SAMP["VS1"] == 60 and SAMP["EPS1"] == 6000, "samples per cycle")
+CMP = {k: chapter2_comparison(MODEL, T["cue"], T["sensor"]) for k, T in (("TS3", T3), ("PS4", T4))}
+CMP_RMSE = {k: {m: float(np.sqrt(np.mean((v - T["truth_z"]) ** 2))) for m, v in CMP[k].items()} for k, T in (("TS3", T3), ("PS4", T4))}
+check(abs(CMP_RMSE["TS3"]["masked_ridge"] - T3["rmse"]) < 1e-9 and abs(CMP_RMSE["PS4"]["masked_ridge"] - T4["rmse"]) < 1e-9, "the comparison's ridge row is the proposal")
+check(CMP_RMSE["TS3"]["correlation"] > CMP_RMSE["TS3"]["zero_fill"] and CMP_RMSE["PS4"]["nearest_prototype"] < CMP_RMSE["PS4"]["masked_ridge"], "in the examples correlation is worse than zero fill, and for PS4 the nearest pattern beats the ridge")
+_nm = _m.names
+_z_ps4 = {n: v for n, v in zip([_nm[i] for i in T4["obs"]], T4["z_obs"])}
+_z_ts3 = {n: v for n, v in zip([_nm[i] for i in T3["obs"]], T3["z_obs"])}
+_top3 = max(_z_ts3, key=lambda n: abs(_z_ts3[n]))
+_top4 = max(_z_ps4, key=lambda n: abs(_z_ps4[n]))
+_ps5 = {"TS3": _X[405][_nm.index("PS5_mean")], "PS4": _X[0][_nm.index("PS5_mean")]}
+ridge_bad_missed = 1 - G("random", "masked_ridge", "bad_flagged_share")
+INV = {s: aud.loc[s, "negative_std_rate"] for s in ("random", "grouped")}     # negative standard deviations (non-finite estimates are 0%, asserted in livenums)
+etas, fe = list(ec_h.keys()), curve_final
+from livenums import LG, NM, NM_RAW, NMT, MOVED, FLOOR, SEEDS_  # noqa: E402
+SEEDS_N = SEEDS_
 
 
-def seeds_grouped_higher(m, k):
-    a = R.RAW[(R.RAW.experiment == "main") & (R.RAW.k_hidden == k) & (R.RAW.sigma == 0.0) & (R.RAW.method == m)].set_index("seed").masked_rmse
-    g = R.RAW[(R.RAW.experiment == "grouped") & (R.RAW.k_hidden == k) & (R.RAW.sigma == 0.0) & (R.RAW.method == m)].set_index("seed").masked_rmse
-    return int((g > a).sum()), a, g
+
+def card(title, items):
+    p = doc.add_paragraph()
+    p.paragraph_format.keep_with_next = True
+    p.paragraph_format.space_before, p.paragraph_format.space_after = Pt(3), Pt(1)
+    fill(p, f"[b]{title}[/b]", 9.5)
+    for lab, txt in items:
+        q = doc.add_paragraph()
+        q.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        q.paragraph_format.left_indent = Inches(0.1)
+        q.paragraph_format.space_after = Pt(0.5)
+        fill(q, f"[i]{lab}[/i] {txt}", 9.5)
 
 
-gh = {m: seeds_grouped_higher(m, 1)[0] for m in GM}
-check(min(gh.values()) < R.SEEDS and min(gh.values()) >= 1, "the grouped holdout is harder on average but not in every seed for every method")
-pg = {k: paired("grouped", k, 0.0, "masked_rmse", "pseudo_inverse", "nearest_prototype") for k in (1, 2)}
-check(pg[1]["wins"] == 1 and pg[2]["wins"] == 0, "grouped: the plain pseudo-inverse beats the nearest signature in 1 of 5 seeds with one hidden sensor and 0 of 5 with two")
-GSIZES = [f["counts"]["test"] for f in sorted((f for f in R.FACTS_ALL if f["split"] == "grouped"), key=lambda f: f["seed"])]
-check(len(GSIZES) == R.SEEDS and GSIZES == [429, 344, 244, 387, 265], "the grouped test cohorts have the sizes quoted in the audit")
+# ------------------------------------------------------------------------------------------------ title block (one column)
+p = doc.add_paragraph()
+p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+p.paragraph_format.space_before, p.paragraph_format.space_after = Pt(2), Pt(2)
+r = p.add_run(TITLE)
+r.font.size, r.bold = Pt(20), False
+p = doc.add_paragraph()
+p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+p.paragraph_format.space_after = Pt(5)
+r = p.add_run("A supervisory recovery module with an observed-cue accept/flag gate")
+r.font.size, r.italic = Pt(11), True
+p = doc.add_paragraph()
+p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+p.paragraph_format.space_after = Pt(1)
+fill(p, R.AUTHORS if R.AUTHORS != R.PLACEHOLDER_AUTHORS else f"[i]{R.PLACEHOLDER_AUTHORS}[/i]", 11)
+p = doc.add_paragraph()
+p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+p.paragraph_format.space_after = Pt(6)
+fill(p, f"[i]{R.COURSE}[/i], {R.DATE}", 9)
+two_columns()
 
-ps = R.S[R.S.experiment == "per_sensor"]
-pin = ps[ps.method == "pseudo_inverse"].set_index("sensor").masked_rmse_mean.sort_values()
-near = ps[ps.method == "nearest_prototype"].set_index("sensor").masked_rmse_mean
-easy, hard = list(pin.index[:3]), list(pin.index[-3:])
-near_wins = [s for s in pin.index if near[s] < pin[s]]
-pinv_wins = [s for s in pin.index if pin[s] < near[s]]
-check(len(near_wins) >= 5 and len(pinv_wins) >= 3, "the per-sensor picture is mixed")
+# ------------------------------------------------------------------------------------------------ abstract
+abstract = (f"[b][i]Abstract[/i]—[/b]A supervisory system that loses one hydraulic sensor still receives the others. This paper describes, block by block, a module that proposes the missing sensor’s 60 s mean and standard deviation from the sensors that remain "
+            f"and states whether the proposal should be offered. The module stores nine patterns of measured cycles as a Chapter 2 auto-associative memory, recalls with a mask-aware ridge extension that reads only the observed coordinates, converts the result to physical units, "
+            f"applies validity checks, and accepts or flags it with a gate calibrated on validation cycles only; the measured value is revealed afterwards, for evaluation. On {R.RES['dataset']['cycles']:,} measured cycles of a hydraulic test rig (UCI 447), with outages "
+            f"[b]simulated[/b] on held-out cycles over {R.SEEDS} seeds, the correlation memory fails through cross-talk (error {f3(m1['correlation'])}, worse than the training mean, {f3(m1['zero_fill'])}); the pseudo-inverse reaches {f3(m1['pseudo_inverse'])}, "
+            f"the nearest stored pattern {f3(m1['nearest_prototype'])} and the mask-aware ridge {f3(m1['masked_ridge'])} (standardized units). The gate accepts {pct(G('random', 'masked_ridge', 'accepted_frac'))} of cases; accepted estimates have error "
+            f"{f3(G('random', 'masked_ridge', 'rmse_acc'))} against {f3(G('random', 'masked_ridge', 'rmse_flag'))} for flagged ones, yet {pct(ridge_bad_missed)} of the large errors still pass. We do not claim fault detection, a deployed controller, closed-loop "
+            f"performance or real-time response: the inputs are statistics of a complete 60 s cycle.")
+p = para(abstract, size=9, after=3, indent=False)
+p = para("[b][i]Index Terms[/i]—[/b]associative memory, pseudo-inverse, sensor recovery, supervisory control, accept/flag gate.", size=9, after=4, indent=False)
 
-ec_h = R.RES["curves"]
-curve_final = {e: (h[-1][0], h[-1][1], h[-1][2], h[-1][3]) for e, h in ec_h.items()}
-MAXE, TOL = R.CFG["max_epochs"], R.CFG["tol"]
-check(R.F0["ec_epochs"] == MAXE and R.F0["ec_final_training_error"] > TOL, "error correction with eta = 0.5 stops at the epoch limit without reaching the tolerance")
-check(ec_h["1.0"][-1][0] < MAXE and ec_h["1.0"][-1][1] < TOL, "error correction with eta = 1 reaches the tolerance before the epoch limit")
+# ------------------------------------------------------------------------------------------------ I. introduction
+h1("I. Introduction")
+para("When a pressure, flow, temperature or power sensor of a hydraulic system stops reporting, a supervisory system loses a signal that the remaining sensors partly carry, because all of them respond to the same machine state. "
+     "We treat the recovery of that signal as a small engineering module, and for every block we state what goes in and out, what it stores or learns and from which data, the equation implemented, why the block is needed when a sensor is unavailable, and what can fail and how that is handled.")
+para("The module takes one measured 60 s cycle in which one or two sensors are [i]known[/i] to be missing and returns (i) a proposed mean and standard deviation for each missing sensor, in physical units, and (ii) ACCEPT or FLAG. The data contain no missing values and no controller "
+     "commands, so every outage is [b]simulated[/b] on held-out measured cycles, and the supervisory system that would use the output is a proposal, not something we built. The module itself is a linear associative memory with a ridge solve and a distance gate: no classifier, no generative AI model, no actuator interface. [b]We do not claim[/b] that the module detects faults or finds which sensor failed (the missing sensor is an input), "
+     "that it works in a deployed controller or a closed loop, or that it responds in real time: its inputs are statistics of a complete 60 s cycle, so a proposal can exist only after the cycle has ended.")
+para("Contributions: (i) a block-level description of the chain with the equations, the data each block is fitted on, and how its failures are handled; (ii) the correlation, pseudo-inverse and error-correction memories of Chapter 2 [1] implemented from scratch and checked against the course exercises; "
+     "(iii) three additions of ours, labelled as such: a mask-aware ridge recall, validity rules, and an observed-cue accept/flag gate; (iv) a leakage-safe evaluation and a live demonstration that computes the proposal first and reveals the measured value second.")
 
-# numerical structure of the stored keys, and the truncated pseudo-inverse (our numerical variation)
-ALL = R.FACTS_ALL
-check(all(f["rank_A"] == f["q"] and f["numerical_rank"] == f["q"] - 1 for f in ALL), "numpy reports rank q while the numerical rank is q - 1, in every run")
-check(all(f["pinv_keeps"] == f["q"] and f["matrix_rank_keeps"] == f["q"] for f in ALL), "both numpy cutoffs (pinv rcond 1e-15 and matrix_rank max(p,q) eps) keep the rounding-level singular value in every run")
-check(all(f["dependence_residual"] < 1e-8 for f in ALL), "the stored signatures are dependent by construction (weighted sum is zero) in every run")
-check(all(0.9 < f["pinv_spurious_direction_norm"] < 1.1 for f in ALL), "the plain pseudo-inverse differs from the rank q - 1 projector by one direction of norm about 1")
-chap_ps = R.CUT[R.CUT.variant == "chapter_pinv"].set_index("seed").test_k1
-r8_ps = R.CUT[R.CUT.variant == "rank_8"].set_index("seed").test_k1
-sel_ps, sel_ranks = R.cut_selected(), [int(x) for x in R.cut_selected("rank_kept")]
-near_ps, ridge_ps = R.main_per_seed("nearest_prototype"), R.main_per_seed("masked_ridge")
-chap_k1, rank8_k1 = float(chap_ps.mean()), float(r8_ps.mean())
-n_r8 = int((r8_ps < chap_ps).sum()); n_sel_chap = int((sel_ps < chap_ps).sum()); n_sel_near = int((sel_ps < near_ps).sum()); n_sel_ridge = int((sel_ps < ridge_ps).sum())
-check(abs(chap_k1 - m1["pseudo_inverse"]) < 1e-9, "the cutoff experiment's chapter pseudo-inverse row equals the main table")
-check(n_r8 == R.SEEDS and n_sel_chap == R.SEEDS, "removing the rounding-noise direction, and the validation-chosen truncation, lower the error in every seed")
-check(sel_ps.mean() > m1["masked_ridge"], "the mask-aware ridge is still better than the truncated pseudo-inverse")
-check(abs(m1["error_correction"] - rank8_k1) < 0.01, "error correction after 2000 epochs is within 0.01 of the rank q - 1 pseudo-inverse")
-check(FAIL["norm_pinv_output"] < FAIL["norm_cue"] and FAIL["rmse_pinv_numerical_rank"] > 1.0 and FAIL["norm_cue"] > 2 * FAIL["median_norm_test_cycle"],
-      "in the PS4 failure the projection does not increase the norm, removing the rounding direction does not remove the failure, and the cycle is far from typical")
+# ------------------------------------------------------------------------------------------------ II. the module block by block
+h1("II. The Recovery Module, Block by Block")
+para("Fig. 1 shows the chain. Block numbers match the cards below; the function that implements each block is listed in TECHNICAL_DEFENSE_GUIDE.md. Orange blocks exist only because the outage is simulated or because the result is being evaluated; blue blocks are the module itself; the dashed block is the proposed supervisory system, which is not built or tested. "
+     "[b]TRAIN[/b], [b]VAL[/b] and [b]TEST[/b] denote cycles used to fit, to choose settings, and only to evaluate.", keep_next=True)
+figure("ieee_fig1_system.png", "The recovery chain. Numbers refer to the block cards of Section II and to the steps of Table I.", width=3.35)
 
-# ---- the accept/flag gate (Experiment A of EXPERIMENT_PLAN.md)
-G = lambda split, m, metric, k=1, sigma=0.0, keys="centroid", stat="mean": R.gate(split, keys, k, sigma, m, metric, stat)   # noqa: E731
-GATE_M = ["pseudo_inverse", "error_correction", "nearest_prototype", "masked_ridge"]
-for split in ("random", "grouped"):
-    for k in (1, 2):
-        for m in GATE_M:
-            d = R.gate_seeds(split, "centroid", k, 0.0, m)
-            check(bool(((d.rmse_acc < d.rmse_flag) & (d.rmse_acc < d.rmse_random_acc)).all()), f"gate: accepted error is below both the flagged error and a random subset in every seed ({split}, k={k}, {m})")
-            check(abs(float(d.accepted_frac.mean()) - R.CFG["gate"]["target_accept_fraction"]) < 0.04, f"gate: accepted fraction near the 80% validation target ({split}, k={k})")
-GP = "pseudo_inverse"
-gain_vs_oracle = (G("random", GP, "rmse_all") - G("random", GP, "rmse_acc")) / (G("random", GP, "rmse_all") - G("random", GP, "rmse_oracle_acc"))
-check(0.3 < gain_vs_oracle < 0.7, "the gate reaches roughly half of the improvement an oracle of the same size reaches")
-check(G("random", GP, "auroc") < 0.65 and G("random", GP, "spearman") < 0.25, "the score ranks individual plain-pseudo-inverse errors only weakly")
-check(G("random", GP, "bad_rate_acc") > 0.02, "a few percent of accepted pseudo-inverse estimates still have a hidden RMSE above 1")
-check(G("random", GP, "accepted_frac", sigma=0.5) < 0.2 and G("grouped", GP, "accepted_frac", sigma=0.5) < 0.5, "the threshold calibrated without noise flags most noisy cues")
-ps4g = R.RES["gate_ps4_case"]
-check(ps4g["centroid"]["sensor"] == "PS4" and not ps4g["centroid"]["accepted"] and ps4g["centroid"]["score_percentile_among_test_cases"] > 0.99, "the PS4 failure case is flagged and sits above the 99th score percentile")
-sens = R.GPS[(R.GPS["keys"] == "centroid") & (R.GPS.method == GP) & (R.GPS.split == "random")].groupby("sensor")[["accepted_frac", "rmse_all", "rmse_acc", "rmse_flag"]].mean()
-sens["gap"] = sens.rmse_flag - sens.rmse_acc
-check(sens.gap.idxmin() == "PS4" and sens.rmse_acc.idxmax() == "PS4" and (sens.gap > 0).all(), "PS4 has the smallest accepted-versus-flagged gap and the largest accepted error, and flagged is worse than accepted for every sensor")
-sens_g = R.GPS[(R.GPS["keys"] == "centroid") & (R.GPS.method == GP) & (R.GPS.split == "grouped")].groupby("sensor")[["accepted_frac", "rmse_acc", "rmse_flag"]].mean()
-check(bool((sens_g.rmse_flag > sens_g.rmse_acc).all()), "grouped split: flagged is worse than accepted for every sensor")
+card("Block 1: feature preparation", [
+    ("In → out.", f"the raw samples of each sensor over one 60 s cycle ({SAMP['PS4']} for each pressure and the motor power, {SAMP['FS1']} for each flow, {SAMP['TS3']} for each temperature and the vibration sensor) → its mean and population standard deviation; together x ∈ ℝ^‹28› in bar, W, l/min, °C and mm/s."),
+    ("Stores/learns.", "nothing."),
+    ("Equation.", "x_‹s,mean› = (1/n) Σ_‹t› r_‹s›(t),   x_‹s,std› = √((1/n) Σ_‹t› (r_‹s›(t) − x_‹s,mean›)²)."),
+    ("Needed because", "the memory needs one fixed-length vector per cycle; a silent sensor then removes exactly two coordinates, a clean missing block."),
+    ("Fails → handled.", "files with different cycle counts or non-finite samples are refused (an error, never a silent fill). A mean and a standard deviation cannot show dynamics inside the 60 s: a limit we state, not one we handle.")])
+card("Block 2: outage and mask", [
+    ("In → out.", "a measured cycle and the names of the missing sensors → a cue with NaN at the mean and standard deviation of each, and the index sets H (hidden) and O (observed)."),
+    ("Stores/learns.", "nothing. The measured values of H are kept aside for scoring only."),
+    ("Equation.", "x_‹H› := NaN;   O = {1,…,28} ∖ H."),
+    ("Needed because", "the dataset has no gaps, so an outage is imitated on held-out cycles; the mask tells every later block which coordinates may be read. Which sensor is missing is an [i]input[/i]; we do not detect it."),
+    ("Fails → handled.", "an empty, duplicated or unknown sensor name or a wrong-length vector raises RecoveryInputError (a programming error). No observed sensor left, a non-finite observed reading, or more than two missing sensors (only one or two were validated) returns FLAG with the reason.")])
+card("Block 3: standardization", [
+    ("In → out.", "the observed features x_‹O› → z_‹O›."),
+    ("Stores/learns.", f"the mean μ and standard deviation σ of every feature, from [b]TRAIN[/b] cycles only ({R.F0['counts']['train']:,} of {R.RES['dataset']['cycles']:,} in seed 0); σ = 0 is replaced by 1."),
+    ("Equation.", "z_‹i› = (x_‹i› − μ_‹i›)/σ_‹i›;   back: x_‹i› = σ_‹i› z_‹i› + μ_‹i›."),
+    ("Needed because", "the features have different units and scales (W, bar, mm/s; the standard-deviation features are tiny), so without scaling the distances and the ridge would be dominated by the numerically largest sensors, and errors of different sensors could not be pooled."),
+    ("Fails → handled.", "a cue far from the training cycles has large |z| (a standardized PS5 standard deviation of +10.9 in the PS4 example); this inflates the gate score, which is how such a cue is flagged.")])
+card("Block 4: stored associative memory", [
+    ("In → out.", "standardized training cycles and their pump-leakage state → P ∈ ℝ^‹28×9›, nine stored patterns, and A, the same columns scaled to unit length (the keys)."),
+    ("Stores/learns.", "k-means centroids of the [b]TRAIN[/b] cycles, three per pump state (3 states × 3 = 9). The pump label only organizes storage and is not an input at run time. In Chapter 2 terms this is auto-association, b_‹j› = a_‹j›."),
+    ("Equation.", "P_‹j› = mean of cluster j;   a_‹j› = P_‹j›/‖P_‹j›‖;   B = A."),
+    ("Needed because", "with a sensor gone, the only evidence about it is what the other sensors’ readings usually accompany; nine patterns hold those co-occurrences in a memory small enough to inspect."),
+    ("Fails → handled.", f"the keys are far from orthogonal (mean |cosine| {f3(R.F0['mean_abs_similarity'])}, largest {f3(R.F0['max_abs_similarity'])}) and linearly dependent by construction (numerical rank {R.F0['numerical_rank']}, because the training data are centred); in {SINGLE} of the 5 ordinary-split setups one stored pattern is a single training cycle. "
+                         "The ridge penalty keeps the reconstruction well posed despite the dependence; a cue unlike all nine patterns is flagged.")])
+card("Block 5: mask-aware reconstruction (our extension)", [
+    ("In → out.", "z_‹O›, A and λ → ẑ_‹H›, the estimate of the hidden standardized coordinates."),
+    ("Stores/learns.", f"only λ = {', '.join(f'{x:g}' for x in sorted({f['lambda'] for f in R.FACTS_ALL}))}, chosen on [b]VAL[/b] cycles from {{1e−4, …, 10}} for the lowest hidden-feature error (one and two missing sensors, noise 0 and 0.5); the same value won in all ten setups."),
+    ("Equation.", "c = (A_‹O›ᵀ A_‹O› + λI)^‹−1› A_‹O›ᵀ z_‹O›,   ẑ_‹H› = A_‹H› c   (eqs. 5–6)."),
+    ("Needed because", f"the {T3['n_obs']} observed coordinates tell which mixture of stored patterns the machine currently resembles; the same mixture predicts the hidden two. A fixed memory matrix has no way to ignore the hidden coordinates (Section IV)."),
+    ("Fails → handled.", f"A_‹O›ᵀA_‹O› is numerically singular (smallest eigenvalue {T3['eig_G'][0]:.3f} in the TS3 example), so λ > 0 is required. A cue outside the span of the patterns needs a large mixture (‖c‖ = {T4['c_norm']:.1f} for PS4 against {T3['c_norm']:.1f} for TS3) and gives extreme estimates; the validity checks and the gate are what catch it.")])
+card("Blocks 6–7: physical units, repair and validity checks", [
+    ("In → out.", "ẑ_‹H› → x̂_‹H› in physical units, a repaired vector (observed readings copied unchanged, hidden ones replaced), and a list of reasons."),
+    ("Stores/learns.", "nothing new."),
+    ("Equation.", "x̂_‹H› = σ_‹H› ⊙ ẑ_‹H› + μ_‹H›;  checks: observed values finite; ẑ_‹H›, x̂_‹H› and the gate score finite; every estimated standard deviation ≥ 0; every estimated pressure mean ≥ −1.01325 bar (an assumed floor, decision policy v2, added post hoc, Section VI-C); at most two missing sensors."),
+    ("Needed because", "the supervisor reads bar and °C, not standardized units, and the ridge has no notion of physics: it can return an impossible negative standard deviation, an implausibly negative pressure, or overflow."),
+    ("Fails → handled.", f"any failed check gives FLAG with the reason, and the estimate is reported as computed, never clamped. Separate categories (ordinary / grouped, one hidden sensor): negative standard deviation {pct(INV['random'], 2)} / {pct(INV['grouped'], 2)} of cases; non-finite estimate {pct(aud.loc['random', 'nonfinite_rate'], 0)}; "
+                         f"pressure mean below the floor {pct(aud.loc['random', 'implausible_mean_flag_rate'], 2)} / {pct(aud.loc['grouped', 'implausible_mean_flag_rate'], 2)} (PS4 only). "
+                         "[b]Not checked:[/b] the means of all other sensors, and pressure means between the assumed floor and 0; Section VI-C states the assumption and its limits.")])
+card("Block 8: gate (our addition)", [
+    ("In → out.", "z_‹O› and P → a score s ≥ 0."),
+    ("Stores/learns.", "the threshold τ, the 80% quantile of validation scores (Section V)."),
+    ("Equation.", "s = min_‹j› √((1/|O|) Σ_‹i∈O› (z_‹i› − P_‹ij›)²)."),
+    ("Needed because", "an estimate read from nine patterns is trustworthy only near them, and nothing else in the chain says whether the observed cue resembles the patterns the memory was built from. The score measures the [i]familiarity[/i] of the observed cue, not the accuracy of the estimate."),
+    ("Fails → handled.", f"it ranks individual errors weakly (rank correlation {G('random', 'masked_ridge', 'spearman'):.2f}), cannot tell noise from unfamiliarity, and says nothing about whether PS4 is zero. It is not a fault detector: it flags cues unlike the stored patterns, not failing sensors or machines.")])
+card("Blocks 9–10: decision and reveal", [
+    ("In → out.", "the reasons, s and τ → ACCEPT if there is no reason, otherwise FLAG; the result carries the status, the reasons, the estimates, the repaired vector, the model identity and, separately, the name of the decision policy. Reveal: the measured x_‹H› → per-sensor errors and RMSE."),
+    ("Stores/learns.", "nothing."),
+    ("Equation.", "RMSE_‹H› = √((1/|H|) Σ_‹i∈H› (ẑ_‹i› − z_‹i›^‹true›)²), in standardized units."),
+    ("Needed because", "the decision is what a supervisor could act on; the reveal is the only place the truth enters, which keeps the evaluation honest."),
+    ("Fails → handled.", "truth leaking into the proposal: recover() has no parameter for it, and the demo opens the hidden sensor’s raw file only inside reveal() (tests spy on file opening and corrupt that file). A FLAG still shows the estimate, labelled “analysis only, not an accepted replacement”.")])
 
-# ---- the key-choice comparison (Experiment B)
-FC = [f for sp in ("random", "grouped") for f in R.sel_facts(sp, "centroid")]
-FR = [f for sp in ("random", "grouped") for f in R.sel_facts(sp, "real_cycle")]
-check(len(FC) == len(FR) == 2 * R.SEEDS, "ten runs per key rule")
-check(all(f["numerical_rank"] == f["q"] - 1 for f in FC) and all(f["numerical_rank"] == f["q"] and f["pinv_keeps"] == f["q"] and f["sigma_rel"][-1] > 1e-2 for f in FR),
-      "centroid keys have numerical rank 8 and real-cycle keys numerical rank 9 with a genuine smallest singular value above 1e-2 of the largest, in every run")
-check(all(f["cond_A"] < 100 for f in FR) and all(f["cond_A"] > 1e12 for f in FC), "the condition number of real-cycle keys is below 100, that of the centroid keys above 1e12")
-check(float(np.mean([f["mean_abs_similarity"] for f in FR])) < float(np.mean([f["mean_abs_similarity"] for f in FC])), "real-cycle keys are on average somewhat less similar than the centroid keys")
-check(float(np.mean([f["stored_key_recall_error"]["correlation"] for f in FR])) < float(np.mean([f["stored_key_recall_error"]["correlation"] for f in FC])), "the cross-talk error of the correlation memory is somewhat smaller for real-cycle keys")
-check(max(f["stored_key_recall_error"]["pseudo_inverse"] for f in FR) < 1e-10 < min(f["stored_key_recall_error"]["pseudo_inverse"] for f in FC), "real-cycle keys give machine-precision clean-key recall with the plain pseudo-inverse, centroid keys do not")
-KD = {}
-for split in ("random", "grouped"):
-    for m in R.METHODS:
-        a, b = R.key_seeds(split, "centroid", 1, m), R.key_seeds(split, "real_cycle", 1, m)
-        KD[(split, m)] = (float(a.mean()), float(b.mean()), float((b - a).mean()), float((b - a).std(ddof=1)) if m != "zero_fill" else 0.0, int((b < a).sum()))
-check(abs(KD[("random", "pseudo_inverse")][2]) < 0.01 and abs(KD[("grouped", "pseudo_inverse")][2]) < 0.015, "the hidden-feature error of the plain pseudo-inverse hardly changes with real-cycle keys")
-check(KD[("random", "masked_ridge")][2] > 0.02 and KD[("random", "masked_ridge")][4] == 0, "the mask-aware ridge is worse with real-cycle keys in every ordinary-split seed")
-check(KD[("random", "pseudo_inverse")][1] > rank8_k1 + 0.01, "real-cycle keys do not reach the error of the centroid memory with the rounding direction removed")
-kg = {m: (G("random", m, "rmse_acc", keys="centroid"), G("random", m, "rmse_acc", keys="real_cycle")) for m in GATE_M}
-for split in ("random", "grouped"):
-    for m in GATE_M:
-        d = R.gate_seeds(split, "real_cycle", 1, 0.0, m)
-        check(bool(((d.rmse_acc < d.rmse_flag) & (d.rmse_acc < d.rmse_random_acc)).all()), f"gate with real-cycle keys: accepted error below flagged and random in every seed ({split}, {m})")
-ps4r = ps4g["real_cycle"]
-check(not ps4r["accepted"], "the PS4 failure case is also flagged with real-cycle keys")
-DM = R.DEMO["cases"]
-ps4d, typd = DM["ps4_failure"], DM["typical_accepted"]
-check(not ps4d["keys"]["centroid"]["accepted"] and not ps4d["keys"]["real_cycle"]["accepted"] and typd["keys"]["centroid"]["accepted"] and typd["keys"]["real_cycle"]["accepted"], "the demo cases: PS4 flagged and the typical case accepted, with both key sets")
-e3 = R.VER["chapter2_exercise_3"]
-check(all(e3["checks"].values()), "the Chapter 2 Exercise 3 checks against slide 18 all pass")
-check(0.25 < e3["clean_recall_error"] / e3["output_error"] + 0.0 and e3["perturbation_gain"] < 2 and e3["total_to_input_ratio"] > 10, "Exercise 3: most of the printed total error is cross-talk that exists with no noise")
-e1 = R.VER["chapter2_exercise_1"]
-check(all(e1["checks"].values()), "the Chapter 2 Exercise 1 checks pass")
+# ------------------------------------------------------------------------------------------------ III. one cycle end to end
+h1("III. One Measured Cycle, End to End")
+para(f"Table I follows held-out cycle 405 of the seed-0 ordinary split (dataset cycle {int(_ids[405])}) with TS3 missing and, for contrast, cycle 0 (dataset cycle {int(_ids[0])}) with PS4 missing. The model is the one in results/live_demo_bundle.npz: "
+     f"nine patterns, λ = {MODEL.lam:g}, τ = {MODEL.tau:.3f}, fitted on {R.F0['counts']['train']:,} training and {R.F0['counts']['val']} validation cycles. Of the test cycle, only its {T3['n_obs']} observed features reach the module.", keep_next=True)
+rows = [["1 features", f"{T3['n_obs']} observed features, e.g. PS5 mean {_ps5['TS3']:.3f} bar", f"{T4['n_obs']} observed features, e.g. PS5 mean {_ps5['PS4']:.3f} bar"],
+        ["2 outage", "TS3 mean, std := NaN", "PS4 mean, std := NaN"],
+        ["3 standardize", f"largest |z|: {_top3.replace('_', ' ')} {_z_ts3[_top3]:+.2f}", f"largest |z|: {_top4.replace('_', ' ')} {_z_ps4[_top4]:+.2f}"],
+        ["4 patterns", f"nearest pattern #{T3['nearest_j'] + 1} of 9", f"nearest pattern #{T4['nearest_j'] + 1} of 9"],
+        ["5 mixture", f"‖c‖ = {T3['c_norm']:.2f}; observed part fitted to RMSE {T3['fit_rmse_obs']:.2f}; ẑ_‹H› = ({T3['est_z'][0]:+.2f}, {T3['est_z'][1]:+.2f})", f"‖c‖ = {T4['c_norm']:.1f}; observed part fitted only to RMSE {T4['fit_rmse_obs']:.2f}; ẑ_‹H› = ({T4['est_z'][0]:+.2f}, {T4['est_z'][1]:+.2f})"],
+        ["6 physical units", f"{T3['est'][0]:.3f} °C, {T3['est'][1]:.4f} °C", f"{T4['est'][0]:.3f} bar, {T4['est'][1]:.3f} bar"],
+        ["7 validity", "finite, std ≥ 0, mean above the assumed floor, 1 ≤ 2 missing: pass", f"finite, std ≥ 0, 1 ≤ 2 missing: pass; [b]mean {T4['est'][0]:.2f} bar < {FLOOR:g} bar: reason[/b]"],
+        ["8 gate", f"s = {T3['score']:.3f} ≤ τ = {T3['tau']:.3f}", f"s = {T4['score']:.3f} > τ = {T4['tau']:.3f}"],
+        ["9 decision", f"[b]{T3['status']}[/b]", f"[b]{T4['status']}[/b]: two reasons, the assumed pressure floor and a gate score above the threshold"],
+        ["10 reveal", f"measured {T3['truth'][0]:.3f} °C, {T3['truth'][1]:.4f} °C; error {T3['est'][0] - T3['truth'][0]:+.3f} °C, {T3['est'][1] - T3['truth'][1]:+.4f} °C; RMSE {T3['rmse']:.3f}",
+         f"measured {T4['truth'][0]:.0f} bar, {T4['truth'][1]:.0f} bar; error {T4['est'][0] - T4['truth'][0]:+.3f} bar, {T4['est'][1] - T4['truth'][1]:+.3f} bar; RMSE {T4['rmse']:.3f}"]]
+table(rows, ["step (block)", "TS3 missing, cycle 405", "PS4 missing, cycle 0"], "The same chain on two held-out cycles. RMSE is over the two hidden coordinates, standardized units (a value above 1 is a “large error” in this paper).", [0.78, 1.36, 1.36], 7, left=True)
+para(f"In the TS3 cycle every block behaves as intended: the 26 observed readings are explained by a modest mixture of the stored patterns (‖c‖ = {T3['c_norm']:.1f}), the proposal is {abs(T3['est'][0] - T3['truth'][0]):.2f} °C from the measured mean, and the cue is close to pattern #{T3['nearest_j'] + 1}, so the gate accepts. "
+     f"In the PS4 cycle the cue is unlike every pattern (s = {T4['score']:.2f}, about {T4['score'] / T4['tau']:.0f} times the threshold): the ridge, which fits the observed coordinates as hard as it can, needs a huge mixture, extrapolates to {T4['est'][0]:.1f} bar and is flagged. "
+     f"The measured PS4 of this cycle is exactly zero. The decision was correct, but the estimate was never usable; it is shown for analysis only. Two chosen cycles illustrate the sequence; they are not evidence about the method.")
 
-# ---------------------------------------------------------------------------------------------------------------- title
-t = doc.add_paragraph()
-t.alignment = WD_ALIGN_PARAGRAPH.CENTER
-r = t.add_run(TITLE)
-r.bold, r.font.size, r.font.color.rgb = True, Pt(19), RGBColor(0x1F, 0x3A, 0x5F)
-para("Linear associative memories (Neural Networks, Chapter 2) tested on a measured hydraulic test rig, as a module for a proposed supervisory system", italic=True, size=12, align=WD_ALIGN_PARAGRAPH.CENTER)
-para(f"{R.AUTHORS}  |  {R.COURSE}  |  {R.DATE}", size=10, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=14)
+# ------------------------------------------------------------------------------------------------ IV. memories
+h1("IV. Associative Memories and the Mask-Aware Extension")
+para(f"[b]Notation.[/b] p = {R.F0['p']} features, q = {q0} stored patterns, A ∈ ℝ^‹p×q› the keys (unit-length columns), B = A the responses, M ∈ ℝ^‹p×p› the memory matrix. A linear associative memory recalls in one step:", keep_next=True)
+eq("b = M a", 1)
+para("[b]Correlation memory.[/b] It stores each pair by an outer product,", keep_next=True)
+eq("M_‹corr› = B Aᵀ = A Aᵀ", 2)
+para(f"and for a stored key M a_‹j› = a_‹j› + v_‹j›, with cross-talk v_‹j› = Σ_‹k≠j› a_‹k› (a_‹k›ᵀ a_‹j›). The cross-talk vanishes when the keys are orthogonal (a sufficient condition). Ours are not (mean |cosine| {f3(R.F0['mean_abs_similarity'])}), so even the stored keys are recalled with a Frobenius error of {COR:.1f}.")
+para("[b]Pseudo-inverse memory.[/b] ", keep_next=True)
+eq("M_‹pinv› = B A^‹+› = A A^‹+›", 3)
+para(f"For B = A this is the orthogonal projector onto the span of the keys: stored keys are recalled exactly and a damaged cue is replaced by the part of it inside the span. With independent keys A^‹+› = (AᵀA)^‹−1›Aᵀ; ours are dependent (rank 8), so the program uses NumPy’s SVD-based pinv, and the computed projector keeps one rounding-level direction (removing it lowers the error from {f3(m1['pseudo_inverse'])} to {f3(rank8_k1)}; extended report [4]). "
+     "[b]Error correction.[/b] Starting from M = 0, pairs are visited in a fixed order:", keep_next=True)
+eq("M ← M + η (b_‹k› − M a_‹k›) a_‹k›ᵀ", 4)
+para(f"One update multiplies pair k’s residual by 1 − η‖a_‹k›‖². It is a strict contraction only for 0 < η‖a_‹k›‖² < 2: at η‖a_‹k›‖² = 2 the residual merely changes sign without shrinking, and above 2 it grows, so the code refuses η‖a_‹k›‖² ≥ 2. The rule approaches the pseudo-inverse memory without inverting a matrix. "
+     f"[b]With η = {R.CFG['eta']:g} it has not converged:[/b] it stopped at the {MAXE}-epoch limit with training error {R.F0['ec_final_training_error']:.1e}, above the stopping tolerance {TOL:g}, so the error-correction rows of our tables are the iterate after {MAXE} epochs, {fe[etas[1]][3]:.4f} (Frobenius) from the pseudo-inverse of rank {R.F0['numerical_rank']}; only η = {etas[2]} meets the tolerance, after {int(fe[etas[2]][0])} epochs (Fig. 2a).")
+figure("ieee_fig6_course.png", "(a) The error-correction rule from M = 0 for three learning rates (seed 0). (b) Chapter 2, Exercise 3: norms of the error vector and of its two parts, the cross-talk vector present without noise and the effect of the noise; norms of vectors do not add.", width=3.3)
+para(f"[b]Check against the course.[/b] Exercise 3 (slides 17–18) applies M̂ = B Aᵀ to the noisy key a₃′. Our code reproduces the matrix and response we transcribed from slide 18" + ("" if R.PDF_CHECKED else " (that transcription has not yet been compared with the original PDF)") +
+     f"; the printed norms are ‖b₃′ − b₃‖ = {e3['output_error']:.3f} and ‖a₃′ − a₃‖ = {e3['input_error']:.3f}. The error vector is the [i]sum[/i] of two vectors: the cross-talk already present without noise, M̂a₃ − b₃ (norm {e3['clean_recall_error']:.4f}), and the effect of the noise, M̂(a₃′ − a₃) (norm {e3['perturbation_only_output']:.4f}). "
+     f"Norms of vectors do not add (the two norms, {e3['clean_recall_error']:.4f} and {e3['perturbation_only_output']:.4f}, sum to {e3['clean_recall_error'] + e3['perturbation_only_output']:.4f}, more than the total norm {e3['output_error']:.4f}), but the cross-talk vector dominates: the noise itself is enlarged only {e3['perturbation_gain']:.2f} times, not tenfold (Fig. 2b).")
+para("[b]Why a masked cue is hard for a fixed matrix.[/b] M must be fed a number at every coordinate. We give the hidden coordinates 0 (the training mean), which M cannot tell from a genuine reading of 0. The projector then looks for a combination of patterns whose [i]whole[/i] 28-vector, including the two invented zeros, is close to the cue: it tends to pull the hidden estimate toward 0 and also changes the observed coordinates; "
+     "the correlation memory adds cross-talk on top. A test constructs a cue whose projection moves the hidden coordinate farther from the truth.")
+para("[b]Our extension: mask-aware ridge.[/b] Use the mask. Choose the mixture of stored patterns that best explains the observed coordinates only, with a penalty on its size, and read the hidden coordinates from the same mixture:", keep_next=True)
+eq("c = (A_‹O›ᵀA_‹O› + λI)^‹−1› A_‹O›ᵀ z_‹O›", 5)
+eq("ẑ_‹H› = A_‹H› c", 6)
+para("Equation (5) is the minimizer of ‖A_‹O› c − z_‹O›‖² + λ‖c‖². The hidden coordinates never enter (only the cue’s observed part appears in (5); a test changes them and the output is identical). With nothing hidden and λ → 0 it reduces to the pseudo-inverse recall (also tested). The penalty is needed because the nine patterns are dependent, so AᵀA is singular; "
+     "λ trades trust in the observed readings against the size of the mixture. This is not a formula of Chapter 2.")
+para(f"[b]Why we selected this recovery method.[/b] The module’s task is to propose the 60 s mean and standard deviation of one known-missing sensor from the sensors that still report, while passing the observed readings through unchanged. We therefore compared six estimators on the same simulated outages: zero fill, the nearest stored signature, the three Chapter 2 memories (correlation, pseudo-inverse, error correction) and the mask-aware ridge. "
+     "The fixed memories receive a zero-filled partial cue, and a zero can mean “missing” or a genuinely measured 0. For the pseudo-inverse memory this is not a failure to recall: for B = A it recalls every stored key exactly, even though ours are dependent (A A^‹+› A = A), so its test error concerns a damaged cue, which is not a stored key. "
+     f"The ridge instead solves, for each cue, on the observed coordinates only, and gave the lowest hidden-feature RMSE in the saved evaluation ({f3(m1['masked_ridge'])} in standardized units, ordinary split, mean of {R.SEEDS} seeds, against {f3(m1['nearest_prototype'])} for the nearest pattern, {f3(m1['pseudo_inverse'])} for the pseudo-inverse and {f3(m1['zero_fill'])} for zero fill; {f3(cell('grouped', 'masked_ridge', 'masked_rmse', k=1))} with whole operating conditions held out; Section VI-A). "
+     f"Because a proposal can still be wrong, a separate gate with a threshold calibrated on validation cycles, together with a validity policy, marks it ACCEPT or FLAG; the gate measures familiarity, not accuracy, and about {round(100 * (1 - LG['random']['share']))}% of large errors (hidden-feature RMSE above 1) still pass it (Section VI-B), so it is not a safety guarantee. "
+     "The outages were simulated on measured data, and no actuator controller or closed-loop performance was implemented: the result is a supervisory sensor-recovery module for a hydraulic control workflow.")
+rows = []
+for m_, lab in (("zero_fill", "Zero fill"), ("nearest_prototype", "Nearest pattern"), ("correlation", "Correlation B Aᵀ"), ("pseudo_inverse", "Pseudo-inverse B A⁺"), ("error_correction", "Error correction"), ("masked_ridge", "Mask-aware ridge")):
+    rows.append([lab, f"{CMP['TS3'][m_][0] * _m.std[T3['h'][0]] + _m.mean[T3['h'][0]]:.1f} / {CMP_RMSE['TS3'][m_]:.2f}", f"{CMP['PS4'][m_][0] * _m.std[T4['h'][0]] + _m.mean[T4['h'][0]]:.1f} / {CMP_RMSE['PS4'][m_]:.2f}"])
+table(rows, ["method, same cue", f"TS3 (truth {T3['truth'][0]:.1f} °C)", f"PS4 (truth {T4['truth'][0]:.0f} bar)"], "Estimated mean / hidden-feature RMSE for the two cycles of Table I, every method on the same cue. The mask-aware row is the module’s proposal.", [1.3, 1.1, 1.1], 7.5, bold_rows=(5,))
+para(f"Table II connects the equations to the program. In TS3 the theory shows directly: the correlation memory’s cross-talk gives {CMP['TS3']['correlation'][0] * _m.std[T3['h'][0]] + _m.mean[T3['h'][0]]:.1f} °C (worse than the training mean, {CMP['TS3']['zero_fill'][0] * _m.std[T3['h'][0]] + _m.mean[T3['h'][0]]:.1f} °C); the pseudo-inverse and error correction land within one degree; the ridge is closer than all three of the Chapter 2 memories (the nearest pattern, {CMP['TS3']['nearest_prototype'][0] * _m.std[T3['h'][0]] + _m.mean[T3['h'][0]]:.1f} °C, happens to be closer still). "
+     f"In PS4 the nearest stored pattern, which happens to have PS4 ≈ 0, is best, and the ridge is worse than the pseudo-inverse: it believes the observed coordinates more, and they are unlike the patterns.")
 
-# ---------------------------------------------------------------------------------------------------------------- summary
-doc.add_heading("Summary", 1)
-para(f"The question. Can stored hydraulic sensor patterns recover a known missing sensor on held-out measured cycles, and can the same memory flag a cue it does not recognise before it offers its estimate to a proposed "
-     f"supervisory system? We store {q0} signatures of a hydraulic test rig (2,205 measured 60-second cycles, UCI dataset 447), hide one or two sensors in held-out cycles, and reconstruct them with the linear associative memories of "
-     f"Chapter 2 and with simple baselines. The missing and noisy readings are simulated; the dataset has none. Everything is repeated over {R.SEEDS} random splits and {R.SEEDS} splits that hold out whole operating conditions, and all methods "
-     f"and the gate see exactly the same cues. This is an offline evaluation of one module, not a tested real-time controller.")
-rich([("What we found. ", "b"), (f"(1) The correlation memory B Aᵀ fails: its error on the hidden sensors is {f3(m1['correlation'])} in standardized units, worse than filling in the training mean "
-      f"({f3(m1['zero_fill'])}). This is the cross-talk of the theory: our stored keys are far from orthogonal (mean cosine {f3(R.F0['mean_abs_similarity'])}, largest {f3(R.F0['max_abs_similarity'])}). "
-      f"(2) The pseudo-inverse memory B A⁺ repairs this ({f3(m1['pseudo_inverse'])}), but copying the nearest stored signature is better ({f3(m1['nearest_prototype'])}, in all {R.SEEDS} seeds); error correction gives {f3(m1['error_correction'])}. "
-      f"Our own mask-aware ridge recall, which uses the knowledge of which sensor is missing, is best ({f3(m1['masked_ridge'])}). "
-      f"(3) Checking the numerics changed a statement of the theory: the {q0} stored keys are linearly dependent by construction (numerical rank {R.F0['numerical_rank']}, although numpy reports {R.F0['rank_A']}), "
-      f"so the independence condition of the pseudo-inverse formula does not hold, and the plain computed pseudo-inverse keeps one rounding-level direction (Section 3.9). "
-      f"(4) The same stored patterns give a usable but modest gate. The score is the distance between the observed part of the cue and the nearest stored pattern; the threshold is chosen on validation cycles only. "
-      f"On held-out cycles with one hidden sensor it accepts {pct(G('random', GP, 'accepted_frac'))} of the cases, and the pseudo-inverse error is {f3(G('random', GP, 'rmse_acc'))} on accepted and {f3(G('random', GP, 'rmse_flag'))} on flagged cases, "
-      f"against {f3(G('random', GP, 'rmse_all'))} for all cases and {f3(G('random', GP, 'rmse_random_acc'))} for a random subset of the same size. Accepted cases have the lower error in every seed, for both split types and for all four estimators. "
-      f"But the score ranks individual cases weakly (rank correlation {G('random', GP, 'spearman'):.2f}), {pct(G('random', GP, 'bad_rate_acc'), 1)} of accepted pseudo-inverse estimates still have an error above 1, "
-      f"and for PS4 accepted and flagged errors are almost the same ({f3(sens.loc['PS4', 'rmse_acc'])} against {f3(sens.loc['PS4', 'rmse_flag'])}). The single PS4 failure case is flagged (Section 3.10). "
-      f"(5) Replacing the nine centroids by the nearest nine real training cycles removes the dependence (rank {FR[0]['numerical_rank']}, condition number {min(f['cond_A'] for f in FR):.0f} to {max(f['cond_A'] for f in FR):.0f} instead of about 5e13) "
-      f"but does not improve recovery: the pseudo-inverse error is {f3(KD[('random', 'pseudo_inverse')][1])} against {f3(KD[('random', 'pseudo_inverse')][0])}, and the gate behaves the same way (Section 3.11).", "")])
-para("These are exploratory results on one laboratory rig with simulated faults and on test cohorts that earlier experiments had already used. They do not show deployment reliability, an accepted estimate is not certified control feedback, and nothing here is a controller.", italic=True)
+# ------------------------------------------------------------------------------------------------ V. gate calibration
+h1("V. Calibrating the Gate Without Hidden Readings")
+para(f"The gate must decide before the measured value exists, so everything it uses must be available then. Procedure (selective.calibrate_threshold):")
+for n_, t_ in enumerate([f"split the cycles first and fit the scaler and the nine patterns on TRAIN cycles;",
+                         f"take every [b]VAL[/b] cycle ({_row0['n_val']} in seed 0) and every single-sensor outage (14 masks): {_row0['n_val_scores']:,} cues whose hidden coordinates are withheld, no noise;",
+                         f"score each cue with s of Block 8, which reads observed coordinates only;",
+                         f"set τ to the {pct(GCAL['target_accept_fraction'])} quantile of these scores (τ = {_row0['tau']:.3f}; {pct(_row0['val_accept'])} of the validation scores are at or below it);",
+                         "freeze τ and apply it unchanged to TEST cycles and at run time: ACCEPT only if s ≤ τ and every validity check passes."], 1):
+    q_ = doc.add_paragraph()
+    q_.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    q_.paragraph_format.left_indent, q_.paragraph_format.first_line_indent, q_.paragraph_format.space_after = Inches(0.22), Inches(-0.17), Pt(1)
+    fill(q_, f"{n_}.  {t_}", 9.5)
+figure("ieee_fig_calibration.png", f"Seed 0, ordinary split. The threshold is read from the validation scores (filled); test scores (line) are not used. The two cases of Table I are marked.", width=3.35)
+para(f"[b]No hidden reading is used.[/b] The score is a function of the cue and the stored patterns only, and a threshold needs no label and no error. We verified three consequences (results/gate_calibration.json): τ is unchanged when the TEST cycles are replaced by random numbers; "
+     f"τ is unchanged when the hidden values of the VAL cycles are replaced by random numbers; and the score of a test case is unchanged when its hidden true value is replaced ({GCAL['checks']['tau']:.3f} in all variants). "
+     f"[b]The 80% is a policy, not a tuned optimum[/b]: it fixes the coverage we are willing to reject and is not chosen to minimize error. On test cycles the gate alone accepts {pct(aud.loc['random', 'gate_accept_rate'], 1)} (ordinary) and {pct(aud.loc['grouped', 'gate_accept_rate'], 1)} (grouped) of the single-outage cases; "
+     f"τ is refitted for each split (seed 0: {_row0['tau']:.3f} ordinary, {next(r for r in GCAL['rows'] if r['split'] == 'grouped' and r['seed'] == 0)['tau']:.3f} grouped). It is calibrated without noise, so a noisier cue is flagged more often (Section VI).")
 
-doc.add_heading("System boundary", 2)
-para("What is evaluated: measured 60-second cycles are reduced to 28 features; a known set of sensors is declared missing (simulated); the associative memory estimates the hidden features from the observed ones; the gate compares the observed "
-     "cue with the stored patterns and either accepts the estimate or flags it. What is not evaluated: the supervisory system that would consume the estimate, any actuator command, plant model or real-time loop. The dataset provides measured "
-     "cycles and condition labels but no controller commands, so the arrow to the supervisor is an interface proposal, not a result.")
-figure("fig14_architecture.png", "System boundary. Blue: evaluated here, offline, on measured cycles with simulated outages. Grey, dashed: the proposed supervisory system, which is not built and not tested.", 16)
+# ------------------------------------------------------------------------------------------------ VI. evidence
+h1("VI. Evidence About Recovery and the Decision")
+para(f"[b]Protocol.[/b] Cycles are split 60/20/20 into train, validation and test, stratified by pump state, before anything is fitted; a second split holds out whole operating conditions (cooler, valve, pump, accumulator). Both are repeated over {R.SEEDS} seeds, and every method and the gate see identical corrupted cues. "
+     f"The pump states have {R.RES['dataset']['pump_counts']['0']}, {R.RES['dataset']['pump_counts']['1']} and {R.RES['dataset']['pump_counts']['2']} cycles. Errors are root-mean-square errors on the hidden coordinates in standardized units; zero fill (the training mean) and the nearest stored pattern are the baselines. "
+     "The configuration is documented, not pre-registered, and the seeds share test cycles, so paired comparisons describe the consistency of a sign, not significance.")
+h2("A. Recovering the hidden sensor")
+SHORT = {"masked_ridge": "Mask-aware ridge (ours)", "nearest_prototype": "Nearest stored pattern", "error_correction": "Error correction", "pseudo_inverse": "Pseudo-inverse B A^‹+›", "zero_fill": "Zero fill", "correlation": "Correlation B Aᵀ"}
+rows = [[SHORT[m], pm("main", m, "masked_rmse", k=1), pm("main", m, "masked_rmse", k=2), pm("grouped", m, "masked_rmse", k=1)] for m in
+        ("masked_ridge", "nearest_prototype", "error_correction", "pseudo_inverse", "zero_fill", "correlation")]
+table(rows, ["Method", "1 hidden, ordinary", "2 hidden, ordinary", "1 hidden, grouped"], f"Hidden-feature RMSE (standardized units), test cycles, mean ± standard deviation over {R.SEEDS} seeds; lower is better.", [1.2, 0.77, 0.77, 0.77], 7.5)
+para(f"The theory predicts the order. The correlation memory is worse than filling in the training mean ({f3(m1['correlation'])} against {f3(m1['zero_fill'])}) because of cross-talk. The pseudo-inverse repairs it ({f3(m1['pseudo_inverse'])}) and error correction does slightly better ({f3(m1['error_correction'])}, better in {p_ep1['wins']} of {R.SEEDS} seeds), "
+     f"but copying the nearest stored pattern is better still ({f3(m1['nearest_prototype'])}; the pseudo-inverse is worse in every seed). The mask-aware ridge is lowest ({f3(m1['masked_ridge'])}): below the nearest pattern by {f3(-p_rn1['diff'])} and the pseudo-inverse by {f3(-p_rp1['diff'])} in all {R.SEEDS} seeds. "
+     f"Its advantage is for this mask and metric. With whole conditions held out every method is on average worse (ridge {f3(cell('grouped', 'masked_ridge', 'masked_rmse', k=1))}); per seed the grouped cohorts differ in size ({', '.join(str(x) for x in GSIZES)} cycles) and the plain pseudo-inverse beats the nearest pattern in {pg[1]['wins']} of {R.SEEDS}. "
+     f"[b]Noise and pattern count.[/b] Noise on the observed features hurts the pseudo-inverse more than the nearest pattern; the ridge is best up to σ = 0.5 but not at σ = {smax:g} ({f3(noise[smax]['masked_ridge'])} against {f3(noise[smax]['nearest_prototype'])}), because it trusts the noisy readings. "
+     f"More patterns do not help the chapter’s memories (pseudo-inverse {f3(qs_pinv[best_q_pinv])} at q = {best_q_pinv}, {f3(qs_pinv[max(qs)])} at q = {max(qs)}), while the nearest pattern and the ridge keep improving to q = 15. These sweeps reuse the test cohorts and are descriptive; q = 9 was fixed in the configuration, not chosen by them.")
+h2("B. The supervisory decision")
+rows = []
+for m, short in (("masked_ridge", "ridge"), ("pseudo_inverse", "pseudo-inv.")):
+    for split, nm in (("random", "ord."), ("grouped", "grp.")):
+        rows.append([f"{short}, {nm}", pct(G(split, m, "accepted_frac")), f3(G(split, m, "rmse_all")), f3(G(split, m, "rmse_acc")), f3(G(split, m, "rmse_flag")), pct(G(split, m, "bad_flagged_share"))])
+table(rows, ["method, split", "accept", "RMSE all", "RMSE accepted", "RMSE flagged", "large errors flagged"],
+      f"Gate results, one hidden sensor, no noise, mean over {R.SEEDS} seeds (ord. = ordinary, grp. = grouped). “Large errors flagged” is the gate alone on the ridge estimate (ordinary split: {pct(1 - LG['random']['share'])} of large errors pass); a large error is a case with hidden-feature RMSE above {R.CFG['gate']['bad_case_rmse']:g}.", [0.9, 0.45, 0.45, 0.6, 0.55, 0.55], 7)
+figure("ieee_fig3_gate.png", "(a) Error of the accepted cases when the lowest-score cases are accepted first. (b) Accepted and flagged error per hidden sensor (ridge); PS4 has the largest accepted error.", width=3.3)
+para(f"Accepted cases have lower error than both the flagged cases and a random subset of the same size in every seed, for both splits, with one and two hidden sensors, and for all four estimators tested; the gate reaches about {gain_vs_oracle:.0%} of the gain an oracle would. "
+     f"[b]The gate measures familiarity, not guaranteed accuracy.[/b] A [i]large error[/i] is a case, one test cycle with one sensor hidden (all 14 sensors in turn, no noise), whose hidden-feature RMSE over the two hidden coordinates exceeds {R.CFG['gate']['bad_case_rmse']:g} standardized unit. "
+     f"On the ordinary split these are {LG['random']['bad']} of {LG['random']['n']:,} cases ({LG['random']['bad'] / LG['random']['n']:.1%}, five seeds pooled). The gate flags {pct(LG['random']['share'])} of them (mean of the five per-seed shares; pooled {pct(LG['random']['pooled'])}), so {pct(1 - LG['random']['share'])} have a score at or below τ and pass. "
+     f"This is the gate alone, applied to the ridge estimate. The runtime ACCEPT before the post-hoc pressure check passes the same share on the ordinary split (the validity rules flag none of the others); with the check it passes {pct(1 - aud.loc['random', 'bad_flagged_share'])}. On the grouped split the gate alone passes {pct(1 - LG['grouped']['share'])}, the runtime ACCEPT before the check {pct(1 - aud.loc['grouped', 'bad_flagged_share_before_mean_check'])} and with it {pct(1 - aud.loc['grouped', 'bad_flagged_share'])}. "
+     f"Accepted cases still contain {pct(G('random', 'masked_ridge', 'bad_rate_acc'), 1)} large errors; the rank correlation between score and error is {G('random', 'masked_ridge', 'spearman'):.2f}; "
+     f"and a threshold set without noise accepts only {pct(G('random', GP, 'accepted_frac', sigma=0.5), 1)} of the pseudo-inverse cases at σ = 0.5. Running the real recover() over every test case reproduces the benchmark (hidden RMSE {f3(aud.loc['random', 'hidden_rmse_all'])} against {f3(cell('main', 'masked_ridge', 'masked_rmse', k=1))}); "
+     f"the validity rules (negative standard deviation, non-finite estimate, and the post-hoc pressure floor) lower the acceptance from the gate alone, {pct(aud.loc['random', 'gate_accept_rate'], 1)}, to {pct(aud.loc['random', 'accept_rate_before_mean_check'], 1)} before and {pct(aud.loc['random', 'accept_rate'], 1)} after the pressure check (ordinary).")
+h2("C. PS4: where the gate has little to say")
+para(f"PS4 reads exactly zero (mean and standard deviation) in {PS4['n_zero']:,} of {PS4['n_cycles']:,} cycles ({pct(PS4['share_zero'])}): {pct(PS4['by_cooler']['3']['share_zero'])} and {pct(PS4['by_cooler']['20']['share_zero'])} of the cycles with the cooler at 3% and 20% efficiency, {pct(PS4['by_cooler']['100']['share_zero'])} at full efficiency. "
+     f"A PS4 outage is therefore a choice between two very different values, and the nine patterns are a poor guide to which. Accepted ridge errors are {PS4['cells']['zero_accepted']['rmse']:.2f} when the true PS4 is zero but {PS4['cells']['nonzero_accepted']['rmse']:.2f} when it is not "
+     f"({PS4['cells']['zero_accepted']['n']} and {PS4['cells']['nonzero_accepted']['n']} cases, five ordinary splits): the gate separates better from worse, but an accepted non-zero PS4 estimate is still unreliable.")
+para(f"[b]A post-hoc, assumption-based screen on pressure means (exploratory).[/b] recover() originally checked only the sign of an estimated standard deviation. Examining test outcomes we noticed negative PS4 means: the ridge returns one in {NM['random']['negative_mean']} of {NM['random']['n']:,} ordinary-split outage cases ({NM['random']['negative_mean'] / NM['random']['n']:.0%}), "
+     f"{NM['random']['negative_mean_accept_before_floor_check']} of them with runtime ACCEPT, and in {NM['grouped']['negative_mean']} of {NM['grouped']['n']:,} grouped cases ({NM['grouped']['negative_mean_accept_before_floor_check']} ACCEPTed); no other sensor ever does. "
+     "The dataset documentation says only “Pressure, bar”: it gives no range, no gauge or absolute convention and no explanation of PS4’s exact zeros, so we do not call every negative value impossible. No raw sample of any sensor is negative and no training set contains a negative PS4 mean, but that describes this data and is not a physical limit. "
+     "We therefore added, as decision policy v2, an [i]assumption-based[/i] screen and not a physical limit: it assumes a gauge sensor at standard atmosphere, for which a perfect vacuum would read −1.01325 bar, and FLAGs a pressure mean below it, with a reason and without clamping. "
+     "The assumption can fail in both directions. A gauge sensor references the local ambient pressure, which varies by a few percent, so the exact threshold is conventional; and if PS4 is an absolute sensor the true floor is 0, so values between the floor and 0 are impossible too but are not flagged. "
+     "model_id still identifies only the stored memory and threshold; the result names the decision policy separately (validity-v1 before, validity-v2+assumed-pressure-floor after), so the two decisions stay distinguishable on the same model. "
+     f"Table V shows its effect: it moves {MOVED['random']} ordinary and {MOVED['grouped']} grouped cases, all PS4, from ACCEPT to FLAG. It does [i]not[/i] exclude estimates between {str(FLOOR).replace('-', '−')} bar and 0: {NM['random']['negative_mean_accept_after_floor_check']} ordinary and {NM['grouped']['negative_mean_accept_after_floor_check']} grouped negative-mean estimates are still ACCEPTed. "
+     "Before this module could serve a real controller, the valid range of each sensor, PS4 in particular, would have to be established from the rig’s sensor specification and the meaning of its exact zeros; until then an ACCEPT does not mean a plausible pressure.")
+rows = []
+for sp_, nm_ in (("random", "ordinary"), ("grouped", "grouped")):
+    a_ = aud.loc[sp_]
+    rows.append([nm_, f"{pct(a_['gate_accept_rate'], 1)}", f"{pct(a_['accept_rate_before_mean_check'], 1)} → {pct(a_['accept_rate'], 1)}", f"{a_['hidden_rmse_accepted_before_mean_check']:.3f} → {a_['hidden_rmse_accepted']:.3f}",
+                 f"{a_['hidden_rmse_flagged_before_mean_check']:.3f} → {a_['hidden_rmse_flagged']:.3f}", f"{MOVED[sp_]} ({MOVED[sp_] / (a_['n_cases'] * SEEDS_N):.1%}), {a_['hidden_rmse_moved_cases']:.2f}"])
+table(rows, ["split", "gate alone", "runtime ACCEPT, v1 → v2", "RMSE accepted", "RMSE flagged", "moved: n (share), RMSE"],
+      f"Effect of the post-hoc, assumption-based pressure floor (policy v1 → v2), one hidden sensor, no noise, mean over {R.SEEDS} seeds, hidden-feature RMSE in standardized units. Negative standard deviations: {pct(INV['random'], 2)} / {pct(INV['grouped'], 2)} (ordinary / grouped) of cases; non-finite estimates: 0%; these are counted separately and already FLAGged in both columns.",
+      [0.5, 0.45, 0.8, 0.6, 0.6, 0.55], 6.5)
 
-# ---------------------------------------------------------------------------------------------------------------- 1 theory
-doc.add_heading("1. The course mathematics", 1)
-para("Notation follows the chapter. A linear associative memory stores q pairs (aₖ, bₖ). The keys are the columns of A (p × q), the responses the columns of B (m × q), and the memory is a matrix M (m × p) "
-     "applied in one linear step. In auto-association the response is the key itself, B = A, and a damaged cue a′ is repaired by M a′. In our experiment p = m = 28 features and q = 9 stored keys.")
-eq("b = M a          M_corr = B Aᵀ          M_pinv = B A⁺          M ← M + η (bₖ − M aₖ) aₖᵀ,  0 < η")
-bullet("Correlation memory. For unit-length stored keys, M_corr aⱼ = bⱼ + vⱼ with cross-talk vⱼ = Σₖ≠ⱼ bₖ (aₖᵀ aⱼ). Orthonormal keys make the cross-talk zero and the recall exact (Chapter 2, slides 8-9). Orthogonality is sufficient, "
-       "not necessary: in general hetero-association the responses bₖ could cancel the cross-talk even for non-orthogonal keys. For our auto-association B = A, the cross-talk of key j is the sum of the other keys weighted by their similarity to key j, so it cannot vanish for similar keys.")
-bullet("Pseudo-inverse memory (slide 14). With independent keys, A⁺ = (AᵀA)⁻¹Aᵀ (this inverse-of-the-Gram formula needs independent columns) and M_pinv A = B. More generally B A⁺ A = B holds whenever B annihilates the null space of A, and the "
-       "auto-association B = A always satisfies this, at any rank: M = A A⁺ is then exactly the orthogonal projector onto the span of the keys. Slide 14 also states that, in auto-association, the pseudo-inverse memory has a greater immunity to noise "
-       "than the correlation memory (citing Cherkasoy 1991 and Kohonen 1988); we treat that as a claim of the course to test, not as a guarantee. In code we use numpy.linalg.pinv (a singular-value computation). "
-       "Our stored keys are dependent, so the independence condition does not hold for them, although the projector statement does (Section 3.9).")
-bullet("Error correction (slides 11-12). Start from M = 0 and visit the pairs in a fixed order, applying the update above, until the error is negligible. For one pair with a key of squared length ‖aₖ‖² the update multiplies that pair's residual "
-       "by 1 − η‖aₖ‖²: with a unit key and η = 1 the pair becomes exact in one step, with η = 0.5 the error halves, and a rate with η‖aₖ‖² ≥ 2 diverges, so the code now refuses it (verified numerically).")
-bullet("Gram-Schmidt (slide 10). For independent keys, orthogonalizing gives Q with Q Qᵀ = A A⁺, so the orthogonalized memory is the same projector as the pseudo-inverse one, not a separate model. This needs a basis of the actual span: the QR we use is "
-       "unpivoted, and for dependent keys (our case) it would not provide one, so we use it only for the independent toy example.")
-bullet("Our extensions. The mask-aware ridge recall (Section 2), the truncated pseudo-inverse (Section 3.9) and the accept/flag gate (Section 3.10) are NOT in Chapter 2; they are labelled as ours wherever they appear.")
-doc.add_heading("Verified course examples", 2)
-h = R.VER["hand_example"]
-para(f"Example 1 (hand-checkable). Two unit keys a₁ = (1, 0, 0) and a₂ = (0.6, 0.8, 0) with b₁ = (1, 0) and b₂ = (0, 1). Then B Aᵀ a₁ = ({h['corr_recall_a1'][0]:.1f}, {h['corr_recall_a1'][1]:.1f}): the extra 0.6 is cross-talk, "
-     f"because a₁ᵀ a₂ = 0.6. The pseudo-inverse memory gives ({h['pinv_recall_a1'][0]:.0f}, {h['pinv_recall_a1'][1]:.0f}), the exact stored response.")
-figure("fig1_theory_example.png", "The hand example: two non-orthogonal unit keys and what each memory returns for the first key.", 14)
-rb = e3["response_to_noisy_a3"]
-para(f"Example 2 (Chapter 2, slides 17-18: Exercise 3 and its printed solution). Three unit keys of dimension 4 are associated with three responses of dimension 3; the correlation memory M̂ = B Aᵀ (3 × 4) is applied "
-     f"to the noisy key a₃′ = (1/2, 1/6, 2/3, −1/2). Our code reproduces every entry of the matrix printed on slide 18 (to its three decimals) and gives M̂ a₃′ = ({rb[0]:.4f}, {rb[1]:.4f}, {rb[2]:.4f}); the slide prints (0.8945, 0.1383, 0.2298). "
-     f"The first component differs in the fourth decimal because the slide multiplies its already rounded matrix (that product is {e3['response_from_rounded_slide_M'][0]:.4f}); with unrounded entries it is {rb[0]:.4f}.")
-para(f"What the two printed norms measure. The slide prints ‖b₃′ − b₃‖ = {e3['output_error']:.3f} and ‖a₃′ − a₃‖ = {e3['input_error']:.3f}, a ratio of {e3['total_to_input_ratio']:.1f}. The first number is the TOTAL recall error of the noisy key, and it has two parts: "
-     f"b₃′ − b₃ = (M̂ a₃ − b₃) + M̂ (a₃′ − a₃). The first part, ‖M̂ a₃ − b₃‖ = {e3['clean_recall_error']:.3f}, is the cross-talk that already exists when the key is recalled WITHOUT any noise, because the keys are not orthogonal. "
-     f"Only the second part, ‖M̂ (a₃′ − a₃)‖ = {e3['perturbation_only_output']:.3f}, is caused by the noise; it is {e3['perturbation_gain']:.2f} times the input perturbation (no linear map can enlarge a perturbation by more than its largest singular value, "
-     f"{e3['max_gain_of_M']:.2f} for this M̂). So the correct reading is: the noisy key is recalled with an error {e3['total_to_input_ratio']:.1f} times the size of the perturbation, mostly because of cross-talk that is present without noise; "
-     "the noise itself is enlarged only slightly. We therefore do not say that the noise is amplified more than tenfold.")
-figure("fig2_chapter2_exercise3.png", "Chapter 2, Exercise 3. Left and middle: the correlation memory and the Gram matrix of its keys. Right: the printed total error splits into cross-talk already present without noise and the effect of the noise.", 15.5)
-if not R.PDF_CHECKED:
-    para("[Chapter 2 exercise values: to be completed. The inputs and printed solution above are our transcription of slides 17-18; compare them with the original course PDF and the course citation before submission.]", italic=True)
-r1 = e1["response"]
-para(f"Example 3 (Chapter 2, slide 15: Exercise 1; our computation). Three independent keys of dimension 3 (det A = 5) with responses of dimension 4. The PDF prints no solution for this exercise, so the pseudo-inverse memory below is "
-     f"OUR result (exact fractions, equal to NumPy; it recalls B exactly) and must be re-derived by hand before it is presented as the course's answer. The response to the near-key a = (−0.2, −2.9, 1.1) is "
-     f"({r1[0]:.2f}, {r1[1]:.2f}, {r1[2]:.2f}, {r1[3]:.2f}), at distance {e1['distance_to_b3']:.3f} from b₃ = (2, 0, 0, −3), while a is at distance {e1['input_distance_to_a3']:.3f} from a₃: for this perturbation the memory returns a response near b₃ whose error is larger than the input error.")
-table([[x for x in r] for r in e1["M_exact_fractions"]], ["col 1", "col 2", "col 3"], "Exercise 1 (our computation): M̃ = B A⁺ = B A⁻¹ (4 × 3), exact fractions.", [3, 3, 3], 10)
-e = R.VER["exam_2021_exercise_4"]
-para("Supplemental example (not from the Chapter 2 slides, and its keys are not unit length). Exercice 4 of the autumn 2021 final exam gives three keys a₁ = (0,1,0,0), a₂ = (0,0,1,1), a₃ = (1,0,1,0) and responses b₁ = (−1,0,1), b₂ = (0,1,−1), b₃ = (1,−1,1), "
-     "and asks for the correlation memory M₁ and the pseudo-inverse memory M₂. We solved it by hand and in code (exact fractions agree with NumPy):")
-table([[f"{r[0]:g}", f"{r[1]:g}", f"{r[2]:g}", f"{r[3]:g}"] for r in e["M1_correlation"]], ["col 1", "col 2", "col 3", "col 4"], "M₁ = B Aᵀ (correlation memory), exact.", [3, 3, 3, 3], 10)
-table([[x for x in r] for r in e["M2_exact_fractions"]], ["col 1", "col 2", "col 3", "col 4"], "M₂ = B A⁺ (pseudo-inverse memory), exact fractions.", [3, 3, 3, 3], 10)
-para("The keys are independent (rank 3), so M₂ A = B exactly. M₁ does not recall the stored responses: the keys are not unit length and a₂ᵀ a₃ = 1, so for instance M₁ a₂ = 2 b₂ + b₃ = (1, 1, −1) instead of b₂.")
+# ------------------------------------------------------------------------------------------------ VII. failures and scope
+h1("VII. Design Choices, Failure Handling and What Was Tested")
+para("[b]Design choices.[/b] Table VI lists each choice, the reason, and what the evidence does and does not say; none was tuned on test cycles, but the pressure floor was added post hoc.", keep_next=True)
+rows = [["associative memory", "the course topic; one linear recall step; every number inspectable; the stored patterns also serve the gate", "compared only with zero fill and nearest pattern, not with other learners: no claim it is the best estimator"],
+        ["standardize on TRAIN", "units and scales differ; test statistics must not leak", "leakage tests"],
+        ["nine patterns, 3 per pump state", "fixed in config.json before the sweeps; q < p = 28", f"pseudo-inverse best at q = {best_q_pinv}; ridge and nearest still improve at q = 15 (descriptive)"],
+        ["k-means centroids as keys", "averages out cycle noise", "real-cycle keys are independent but not better; ridge worse"],
+        ["ridge with λ from VAL", "A_‹O›ᵀA_‹O› is singular; λ stabilizes it", f"λ = {MODEL.lam:g} in all ten setups"],
+        ["copy observed readings", "they are measurements; A c would rewrite them", f"repaired-vector full RMSE {aud.loc['random', 'full_vector_rmse_runtime_repaired']:.2f}"],
+        ["assumed pressure floor −1.01325 bar (policy v2)", "assumes a gauge sensor at standard atmosphere; the documentation gives no range or reference", "post hoc, exploratory, not a guaranteed limit; does not exclude −1.013 to 0"],
+        ["gate on observed coordinates, 80%", "needs no hidden value; coverage is a policy", "weak ranking; blind to PS4 state; no noise recalibration"]]
+table(rows, ["choice", "reason", "evidence and limit"], "Design choices of the module.", [0.95, 1.3, 1.25], 7, left=True)
+rows = [["hidden truth reaches the proposal", "impossible by interface: recover() has no such parameter; hidden raw file opened only at reveal", "no-truth-parameter test; corrupted-raw-file test"],
+        ["malformed call (shape, unknown, duplicate, empty mask)", "RecoveryInputError", "malformed-calls test"],
+        ["no observed sensor, non-finite observed reading, > 2 missing", "FLAG with reason", "all-missing and more-missing tests"],
+        ["non-finite estimate (also in physical units)", "FLAG, no NaN score", "non-finite and infinite-estimate tests"],
+        ["negative standard deviation", f"FLAG, reported unclamped ({pct(INV['random'], 2)} of cases)", "negative-std test; audit"],
+        ["pressure mean below the assumed floor −1.01325 bar (post hoc)", f"FLAG, reported unclamped ({pct(aud.loc['random', 'implausible_mean_flag_rate'], 2)} of cases, PS4 only)", "pressure-floor tests; audit"],
+        ["mean between the assumed floor and 0, or any other sensor’s mean", "not checked: still ACCEPTed", "Section VI-C"],
+        ["cue unlike all stored patterns (PS4 example)", "gate FLAG", "real TS3/PS4 test"],
+        ["accepted but wrong (large error passes)", f"not handled: {pct(ridge_bad_missed)} of large errors pass", "results, Table IV"],
+        ["observed readings changed by the repair", "observed copied through unchanged", "copy-through test"]]
+table(rows, ["failure", "behaviour", "guarded by"], "Failure modes of the module and their handling; every row is covered by an automated test except the accepted-but-wrong case.", [1.35, 1.35, 0.8], 7, left=True)
+para(f"[b]Tested.[/b] The mathematics against the course exercises and hand examples; absence of leakage (the model is unchanged when test cycles are altered); the runtime path against the benchmark over all test cases; the compute-then-reveal demonstration offline; and the computation time of the module on one laptop: a median of {LAT_INF:.2f} ms for the call and {LAT_PREP:.2f} ms to compute the 28 features of the 13 observed sensors from raw samples already in memory. "
+     "[b]Not tested:[/b] any closed loop, plant model or actuator command; real failures (drift, stuck values, partial outages); detecting or locating a failing sensor; robustness to noise in the raw samples; other machines. "
+     "Because the features summarize a whole 60 s cycle, the earliest a proposal can exist is the end of the cycle; the millisecond figures are computation time, not a response time, and are no evidence of real-time control.")
+para("[b]Reproducibility.[/b] One command regenerates every number and figure from the saved data, the tested environment is pinned, and the demonstration runs offline; the commands are in the project README and the function-level map is in TECHNICAL_DEFENSE_GUIDE.md.")
 
-# ---------------------------------------------------------------------------------------------------------------- 2 data and protocol
-doc.add_heading("2. Data and experimental protocol", 1)
-c = R.RES["counts_by_pump"]
-para(f"Data. We use the UCI dataset Condition monitoring of hydraulic systems (donated from the work of Helwig, Pignanelli and Schütze; 2,205 laboratory cycles of 60 s). Every cycle is one row in each sensor file, annotated with the condition of "
-     f"four components. We use the 14 physical sensors (6 pressures, motor power, 2 flows, 4 temperatures, vibration); the virtual channels CE, CP and SE are excluded. Each cycle becomes 28 features: the mean and the "
-     f"standard deviation of each sensor. All rows align with the profile file and there are no missing values. The pump-leakage states have {R.RES['dataset']['pump_counts']['0']}, "
-     f"{R.RES['dataset']['pump_counts']['1']} and {R.RES['dataset']['pump_counts']['2']} cycles.")
-figure("fig3_data_overview.png", "Descriptive only: this figure uses all 2,205 cycles (it is not part of any train/validation/test step, and no setting was chosen from it). The 28 features are strongly correlated and organized by pump state.", 16)
-para("Simulated faults. The dataset has no failed sensors. In held-out clean cycles we hide a sensor by removing both its mean and its standard deviation; the fixed-matrix methods receive 0 there (the training mean "
-     "after standardization). For noisy cues we add Gaussian noise to the observed standardized features (a feature-level perturbation, not noise on the raw samples). The clean vector is the scoring target only.")
-doc.add_heading("Design that prevents leakage", 3)
-bullet(f"Cycles are split into train, validation and test before anything is fitted (60/20/20, stratified by pump state; seed 0 gives {R.F0['counts']['train']}/{R.F0['counts']['val']}/{R.F0['counts']['test']} cycles). The scaler and the stored signatures use training cycles only.")
-bullet(f"Stored signatures: for each pump state, k-means centroids of the standardized training cycles ({K} per state, q = {q0} in all). The columns of A are these centroids scaled to unit length, and B = A. "
-       f"These keys are NOT linearly independent. The scaler is fitted on the training cycles, so the cycle-weighted mean of the training set is 0, and each centroid is the mean of its cluster; if every centroid equals the mean of its final "
-       f"members, then Σⱼ nⱼ Pⱼ = 0, where nⱼ is the cluster size and Pⱼ the unnormalized centroid. For the unit-length keys Aⱼ = Pⱼ/‖Pⱼ‖ the same relation reads Σⱼ nⱼ‖Pⱼ‖ Aⱼ = 0, so the weights are nⱼ‖Pⱼ‖, not nⱼ. "
-       f"The k-means stopping tolerance makes this hold only approximately; we measured the relative residual directly: {R.F0['dependence_residual']:.0e} for seed 0 and below {max(f['dependence_residual'] for f in ALL):.0e} in all {len(ALL)} primary runs. "
-       f"The numerical rank of A is therefore {R.F0['numerical_rank']}, not {q0}. The near-null direction also inflates the full condition number ({R.F0['cond_A']:.1e} for seed 0), which in floating point is set by rounding and is not a property of the data; "
-       f"the rank-{R.F0['numerical_rank']} spectrum decides how fast error correction converges on the genuine span. One of the nine clusters of seed 0 contains a single cycle ({R.F0['singleton_clusters']} such cluster).")
-bullet(f"Three different cutoffs appear in this report, all relative to the largest singular value σ₁: numpy.linalg.pinv with no argument sets singular values ≤ {R.F0['pinv_rcond']:.0e} σ₁ to zero (its documented default in NumPy 2.x); "
-       f"numpy.linalg.matrix_rank uses max(p, q)·ε = {R.F0['matrix_rank_rtol']:.1e}; and our own diagnostic tolerance, {R.F0['diagnostic_rtol']:.0e}, defines the 'rank-{R.F0['numerical_rank']}' memory. For seed 0 the smallest singular value is "
-       f"{R.F0['sigma_rel'][-1]:.1e} σ₁: {R.F0['sigma_min_over_pinv_rcond']:.0f} times above the pinv cutoff and {R.F0['sigma_min_over_matrix_rank_rtol']:.1f} times above the matrix_rank cutoff, so both keep it and report rank {q0}, while it lies far below our 1e-10 tolerance.")
-bullet("Baselines: zero fill (the training mean); the nearest stored signature, chosen on the observed coordinates only, whose full vector is returned.")
-bullet("Methods from the chapter: correlation B Aᵀ, pseudo-inverse B A⁺ (numpy.linalg.pinv), and error correction (η = 0.5, cyclic order, from M = 0, at most 2000 epochs). Our extension, labelled as ours: mask-aware ridge recall "
-       f"c = (A_oᵀ A_o + λI)⁻¹ A_oᵀ x_o, reconstruction A c, with λ chosen on validation cycles only, every candidate scored on the same noisy cues and masks (λ = {R.RES['lambda_seed0']:g} for seed 0; the selected value is {', '.join(f'{x:g}' for x in sorted({f['lambda'] for f in ALL}))} across all runs). "
-       "Two further additions of ours, the truncated pseudo-inverse and the accept/flag gate, are described in Sections 3.9 and 3.10.")
-bullet("Metrics, in standardized units: RMSE and MAE on the hidden features (only when something is hidden) and RMSE on the whole 28-feature vector. All methods see exactly the same corrupted cues.")
-bullet(f"Everything is repeated over {R.SEEDS} seeds (different split, centroids and noise). The configuration is fixed in config.json (hash {R.RES['config_hash']}). This is a documented, reproducible protocol, not a pre-registration: "
-       "we have no dated record showing that the main settings (q, η, the noise levels) were chosen before the test cycles were first looked at. Within one seed and split type, every sweep reuses the same test cohort, and the failure case is picked "
-       f"from test outcomes, so those sweeps are descriptive. Test cohorts differ between seeds (two ordinary splits share 79 to 101 of their {R.F0['counts']['test']} test cycles) and between ordinary and grouped splits. "
-       "Data-dependent settings (λ, the truncation rank, the accept/flag threshold) are chosen on validation cycles only.")
-doc.add_heading("Stress test: holding out whole operating conditions", 3)
-para(f"An ordinary random cycle split can put cycles of the same operating condition in training and test. We also ran a grouped split in which an entire condition (cooler, valve, pump, accumulator) is held out; "
-     f"every pump state still occurs in all three parts. The grouped test cohorts have {', '.join(str(x) for x in GSIZES)} cycles in the five seeds, against {R.F0['counts']['test']} for the ordinary splits, so the two comparisons are made on different cohorts of different size.")
+# ------------------------------------------------------------------------------------------------ VIII. conclusion
+h1("VIII. Limitations and Conclusion")
+para(f"Outages are simulated on clean cycles of one laboratory rig and the missing sensor is given. Five seeds share test cohorts, the sweeps reuse them and the PS4 example was chosen from test outcomes, so the analyses are descriptive; only λ and τ were chosen on validation data. The ridge and the gate are our additions, shown on one rig, and the valid range of PS4 is not established: the pressure floor is an assumption, and a pressure mean between −1.01325 bar and 0 is not excluded. "
+     f"Within these limits the chain behaves as designed: the correlation memory is ruined by cross-talk, the pseudo-inverse and error correction repair it, a mask-aware recall that uses the known outage is best here ({f3(m1['masked_ridge'])}), and the same stored patterns give a usable but imperfect accept/flag decision. "
+     "The result is a supervisory recovery proposal evaluated on simulated outages; making it a tested supervisory function would need real failures, a plant model and a closed-loop study.")
 
-# ---------------------------------------------------------------------------------------------------------------- 3 results
-doc.add_heading("3. Results", 1)
-doc.add_heading("3.1 Recovering hidden sensors", 2)
-table([[NAME[m], pm("main", m, "masked_rmse", k=1), pm("main", m, "masked_rmse", k=2), pm("main", m, "full_rmse", k=0), pm("main", m, "full_rmse", k=2)] for m in R.METHODS],
-      ["Method", "hidden features, 1 sensor hidden", "hidden features, 2 sensors hidden", "whole vector, nothing hidden", "whole vector, 2 hidden"],
-      f"Test error in standardized units, mean ± standard deviation across {R.SEEDS} seeds (lower is better). For scale: filling every hidden feature with the training mean scores {f3(m1['zero_fill'])} on the test cycles (a value of 1 is only an approximate scale reference).", [4.6, 3.1, 3.1, 3.0, 2.8], 8.5)
-figure("fig5_main_results.png", "Main result on the test cycles. Left: error on the hidden sensors. Right: error on the whole signature.", 16)
-para(f"Four points stand out. First, the correlation memory is worse than not repairing anything: {f3(m1['correlation'])} against {f3(m1['zero_fill'])} for zero fill. Its recall of the stored keys is also poor "
-     f"(Frobenius error {R.F0['stored_key_recall_error']['correlation']:.2f} for seed 0, against {R.F0['stored_key_recall_error']['pseudo_inverse']:.5f} for the computed pseudo-inverse memory): with keys this similar, the cross-talk dominates. "
-     f"The chapter's identity M_pinv A = B holds exactly in exact arithmetic; the computed residual is not zero ({R.F0['stored_key_recall_error']['pseudo_inverse']:.1e}, and it changes in the 4th digit with the library version) "
-     f"because the plain pseudo-inverse keeps the rounding-level direction of Section 3.9; with only the {R.F0['numerical_rank']} genuine directions it is {R.F0['stored_key_recall_error']['pseudo_inverse_numerical_rank']:.0e}. "
-     f"Second, both course memories that handle similarity (pseudo-inverse and error correction) cut the error of zero fill by {1 - m1['pseudo_inverse'] / m1['zero_fill']:.0%} and {1 - m1['error_correction'] / m1['zero_fill']:.0%}, but the simple nearest-signature baseline is better on the hidden sensors: "
-     f"{f3(m1['nearest_prototype'])} against {f3(m1['pseudo_inverse'])} for the pseudo-inverse memory, a gap of {f3(p_pn1['diff'])} that has the same sign in {R.SEEDS - p_pn1['wins']} of {R.SEEDS} seeds. "
-     f"Third, whole-vector errors need care. With nothing hidden and no noise, the best method is to do nothing: copying the clean cue scores {f3(f0['zero_fill'])}, and the memories score {f3(f0['pseudo_inverse'])} (pseudo-inverse) and {f3(f0['nearest_prototype'])} (nearest signature) only because they replace the clean cue "
-     f"by a projection or by a stored pattern. With two hidden sensors the whole-vector errors are {f3(f2['error_correction'])} (error correction), {f3(f2['zero_fill'])} (zero fill) and {f3(f2['pseudo_inverse'])} (plain pseudo-inverse): essentially the same, so in this setting the memories do not repair the whole signature better than zero fill; "
-     f"they recover hidden coordinates only slightly better than it does through the whole vector. Fourth, error correction is slightly but consistently better than the plain pseudo-inverse on hidden sensors ({f3(m1['error_correction'])} against {f3(m1['pseudo_inverse'])}, better in {p_ep1['wins']} of {R.SEEDS} seeds). "
-     f"Sections 3.5 and 3.9 explain this difference without any regularization argument: error correction started from M = 0 never creates the rounding-level direction that the plain pseudo-inverse contains, and the pseudo-inverse with that direction "
-     f"removed has almost the same error ({f3(rank8_k1)}). We report the difference as an observation, not as a promised improvement.")
-table([[f"{NAME[a]}  vs  {NAME[b]}", f"{paired(e_, k_, 0.0, m_, a, b)['diff']:+.3f}", f"{paired(e_, k_, 0.0, m_, a, b)['std']:.3f}", f"{paired(e_, k_, 0.0, m_, a, b)['wins']} of {R.SEEDS}"]
-       for (a, b, e_, k_, m_) in [("pseudo_inverse", "nearest_prototype", "main", 1, "masked_rmse"), ("error_correction", "pseudo_inverse", "main", 1, "masked_rmse"),
-                                  ("masked_ridge", "nearest_prototype", "main", 1, "masked_rmse"), ("masked_ridge", "pseudo_inverse", "main", 1, "masked_rmse"),
-                                  ("pseudo_inverse", "nearest_prototype", "main", 0, "full_rmse"), ("pseudo_inverse", "correlation", "main", 1, "masked_rmse")]],
-      ["A  vs  B", "mean difference (A − B)", "std across seeds", "seeds where A is better"],
-      "Paired per-seed differences (negative: A has the smaller error). All rows use the hidden-feature error with one sensor hidden except row 5, which is the whole-vector error with nothing hidden (where copying the clean cue would score 0). Five seeds describe the consistency of the sign, not significance.", [8.2, 3.2, 2.6, 3.0], 8.5)
-para(f"Our mask-aware extension has the lowest hidden-sensor error of the tested methods ({f3(m1['masked_ridge'])}), lower than the nearest signature by {f3(-p_rn1['diff'])} and than the pseudo-inverse memory by {f3(-p_rp1['diff'])}, in all {R.SEEDS} seeds. "
-     "A plausible reason is that a fixed matrix M treats a hidden coordinate as the value 0, which is wrong information, while knowing the mask lets the method ignore those coordinates. It is our extension, not a formula from the chapter, and its advantage here is for this mask and this metric.")
-
-doc.add_heading("3.2 Noisy readings", 2)
-table([[f"{s:g}"] + [f3(noise[s][m]) for m in ("zero_fill", "nearest_prototype", "pseudo_inverse", "error_correction", "masked_ridge")] for s in R.CFG["noise_levels"]],
-      ["noise σ", "zero fill", "nearest signature", "pseudo-inverse", "error correction", "mask-aware ridge"], "Error on the hidden sensor (one hidden) as noise is added to the observed features. The correlation memory (above 2) is omitted from the table; it is drawn in Figure 6.", [2, 2.6, 3.2, 3, 3, 3.2], 9)
-figure("fig6_noise.png", f"Left: one sensor hidden and the others noisy. Right: nothing hidden. At σ = {smax:g} the mask-aware ridge ({f3(noise0[smax]['masked_ridge'])}) and the nearest signature ({f3(noise0[smax]['nearest_prototype'])}) leave the least error, the pseudo-inverse {f3(noise0[smax]['pseudo_inverse'])}. The axes include the correlation memory.", 15.5)
-para(f"Noise hurts the pseudo-inverse memory more than the nearest signature: at σ = {smax:g} its error rises from {f3(noise[0.0]['pseudo_inverse'])} to {f3(noise[smax]['pseudo_inverse'])}, while the nearest signature goes from "
-     f"{f3(noise[0.0]['nearest_prototype'])} to {f3(noise[smax]['nearest_prototype'])}. With nothing hidden the memory does remove part of the noise (error {f3(noise0[smax]['pseudo_inverse'])} against {f3(noise0[smax]['zero_fill'])} for the noisy cue itself), "
-     f"which is in the spirit of the noise-immunity statement of slide 14. But it is not the best denoiser: at σ = {smax:g} the mask-aware ridge ({f3(noise0[smax]['masked_ridge'])}) and the nearest signature ({f3(noise0[smax]['nearest_prototype'])}) are lowest and essentially tied, "
-     f"so the nearest signature did not remove the most noise there.")
-
-doc.add_heading("3.3 The number of stored patterns", 2)
-table([[str(q), f3(qs_near[q]), f3(qs_corr[q]), f3(qs_pinv[q]), f3(qs_ridge[q])] for q in qs], ["q stored signatures", "nearest signature", "correlation", "pseudo-inverse", "mask-aware ridge"],
-      "Error on the hidden sensor (one hidden) as the number of stored signatures grows (p = 28 features).", [3.6, 3.2, 3, 3.2, 3.4], 9)
-figure("fig7_capacity.png", "Left: error against q (the axis contains every curve). Right: the mean key similarity (the condition number of A is not plotted: for dependent keys it is set by rounding, see Section 3.9).", 15.5)
-para(f"A memory with more patterns is not a better memory here. The pseudo-inverse error falls until about q = {best_q_pinv} ({f3(qs_pinv[best_q_pinv])}) and then rises to {f3(qs_pinv[max(qs)])} at q = {max(qs)}. "
-     f"The memory M = A A⁺ is the identity only if rank(A) = p = {R.F0['p']}; our largest q is {max(qs)}, so it never reaches it, but as the span of the stored keys grows the projector keeps more of the zero-filled hidden coordinates, "
-     "which moves its output towards the zero-fill baseline. The correlation memory deteriorates steadily "
-     f"({f3(qs_corr[9])} at q = 9 and {f3(qs_corr[max(qs)])} at q = {max(qs)}) because the cross-talk adds up. With very few signatures (q = {min(qs)}) every method is poor because three pump-state means cannot describe the variation inside a state.")
-
-doc.add_heading("3.4 Key similarity: a controlled test", 2)
-table([[f"{b:g}", f"{x:.2f}", f3(n), f3(cc), f3(p), f3(ec)] for b, x, n, cc, p, ec in zip(blends, sim_x, sim_near, sim_corr, sim_pinv, sim_ec)],
-      ["blend t", "mean |cosine|", "nearest signature", "correlation", "pseudo-inverse", "error correction"], "Each stored signature is pulled towards the common mean by a weight t, raising the key similarity on purpose.", [2, 2.6, 3.4, 3, 3.2, 3.2], 9)
-figure("fig8_similarity.png", "Controlled key similarity. The ideal pseudo-inverse memory is the same projector at every t; its computed errors stay close but are not identical. The nearest-signature baseline and the correlation memory change.", 11)
-para(f"Pulling each signature towards the mean keeps the span of the keys, so in exact arithmetic the pseudo-inverse memory B A⁺ = A A⁺ is the same projector at every t. The computed errors differ slightly (between {f3(min(sim_pinv))} and {f3(max(sim_pinv))}), because the "
-     f"numerical rank decisions and the rounding-level direction differ from one blend to the next. The nearest-signature baseline degrades from {f3(sim_near[0])} to {f3(sim_near[-1])} as its prototypes collapse together. "
-     f"The correlation memory stays bad at every similarity ({f3(min(sim_corr))} or more). "
-     "This is the theory of slides 8-9 and 10 in numbers: cross-talk is a property of how the keys are correlated, while the pseudo-inverse (like Gram-Schmidt) depends on the span only.")
-
-doc.add_heading("3.5 The error-correction rule", 2)
-etas = list(ec_h.keys())
-figure("fig9_learning_curve.png", "Error correction from M = 0 for three learning rates (seed 0): training error, and distance to the computed pseudo-inverse memory and to the rank-8 projector.", 15)
-f_ = curve_final
-para(f"Rule (slides 11-12): M ← M + η (aₖ − M aₖ) aₖᵀ, cyclic order, from M = 0; for unit keys it needs 0 < η < 2. We stop when the training error ‖B − MA‖_F is below {TOL:g} or after {MAXE} epochs (seed 0). "
-     f"The training error falls for every learning rate, but only η = {etas[2]} reaches the tolerance within the limit (epoch {f_[etas[2]][0]:g}, error {f_[etas[2]][1]:.1e}). "
-     f"η = {etas[1]}, the value used in all experiments, stops at the {MAXE}-epoch limit with training error {f_[etas[1]][1]:.1e}, and η = {etas[0]} stops at the limit with {f_[etas[0]][1]:.1e}. "
-     f"So the error-correction memory in our tables is an unfinished iterate, not the limit of the rule: its training error is small but not zero.")
-para(f"The distance to the computed B A⁺ stays at about {f_[etas[1]][2]:.2f} for every η, which could be mistaken for very slow convergence. It is not: the computed pseudo-inverse contains one extra direction of norm "
-     f"{R.F0['pinv_spurious_direction_norm']:.2f}, created by the rounding-level singular value of Section 3.9, and error correction, which only adds multiples of the stored keys, cannot reach it. Measured against the pseudo-inverse "
-     f"that keeps only the {R.F0['numerical_rank']} genuine directions, the distance after {MAXE} epochs is {f_[etas[1]][3]:.1e} for η = {etas[1]} and {f_[etas[2]][3]:.0e} for η = {etas[2]}, "
-     f"and η = {etas[0]} is still {f_[etas[0]][3]:.2f} away. Hence: error correction does converge to the pseudo-inverse projector on the genuine span (it needs a larger η or more than {MAXE} epochs at η = {etas[1]}), and the "
-     "slow part is not caused by the huge condition number, which is set by rounding. We verified the same convergence on a well-conditioned example (Section 1). The practical advantage is that the rule reaches a good mapping without computing a pseudo-inverse.")
-
-doc.add_heading("3.6 Which sensors can be recovered?", 2)
-figure("fig10_per_sensor.png", "Error on each hidden sensor (one sensor hidden), sorted by the pseudo-inverse error.", 16)
-para(f"Recoverability differs strongly between sensors. The easiest are {', '.join(easy)} (pseudo-inverse error {f3(pin[easy[0]])} to {f3(pin[easy[-1]])}); the hardest are {', '.join(hard)} ({f3(pin[hard[0]])} to {f3(pin[hard[-1]])}). "
-     f"The nearest signature is better for {len(near_wins)} of 14 sensors and the pseudo-inverse memory for {len(pinv_wins)} ({', '.join(pinv_wins)}). One hypothesis, which we did not test, is that sensors that mostly reflect the pump state are the ones a stored signature "
-     "(organized by pump state) can supply, and sensors driven by other conditions are not.")
-
-doc.add_heading("3.7 Holding out whole operating conditions", 2)
-figure("fig11_grouped_split.png", "Ordinary split (light) against a split that holds out whole operating conditions (dark). The cohorts differ in size and content.", 13)
-para(f"On average the grouped holdout has the larger error for every method: for one hidden sensor the pseudo-inverse error goes from {f3(gr[('pseudo_inverse', 1)][0])} to {f3(gr[('pseudo_inverse', 1)][1])}, the nearest signature from "
-     f"{f3(gr[('nearest_prototype', 1)][0])} to {f3(gr[('nearest_prototype', 1)][1])}, the mask-aware ridge from {f3(gr[('masked_ridge', 1)][0])} to {f3(gr[('masked_ridge', 1)][1])}, zero fill from {f3(gr[('zero_fill', 1)][0])} to {f3(gr[('zero_fill', 1)][1])}. "
-     f"But this is a comparison of means over different cohorts, not a seed-by-seed one: the grouped error is the larger in only {gh['pseudo_inverse']} of {R.SEEDS} seeds for the pseudo-inverse, {gh['nearest_prototype']} for the nearest signature and {gh['masked_ridge']} for the mask-aware ridge, "
-     f"and in seed 1 every method has a lower one-hidden error on the grouped test cohort than on the ordinary one, because the grouped test sizes ({', '.join(str(x) for x in GSIZES)}) and their conditions differ. "
-     f"The mean ordering of the methods is preserved, but the plain pseudo-inverse does not reliably lose to the nearest signature on the grouped cohorts: it has the smaller error in {pg[1]['wins']} of {R.SEEDS} seeds with one hidden sensor (mean difference {pg[1]['diff']:+.3f}, std {pg[1]['std']:.3f}) "
-     f"and {pg[2]['wins']} of {R.SEEDS} with two ({pg[2]['diff']:+.3f}, std {pg[2]['std']:.3f}). This is an observed comparison on the same rig; it shows moderate sensitivity to the operating conditions held out, not that the results transfer to other conditions or machines.")
-
-doc.add_heading("3.8 A failure, explained", 2)
-figure("fig12_failure_case.png", "The test cycle and sensor where the nearest signature beats the pseudo-inverse memory by the most (seed 0).", 10.5)
-para(f"In the worst case (sensor {FAIL['sensor']}, first test cycle of seed 0) the pseudo-inverse memory returns {FAIL['pseudo_inverse'][1]:.1f} for a standard deviation whose true value is {FAIL['clean'][1]:.1f}. Its error on the two hidden "
-     f"features is {f3(FAIL['rmse_pinv'])}, the nearest signature's is {f3(FAIL['rmse_nearest'])}, and zero fill's is {f3(FAIL['rmse_zero_fill'])}: on these hidden coordinates the memory is worse than doing nothing. "
-     "What the experiment does and does not show:")
-bullet(f"It is not an amplification of the overall norm. For B = A the memory M = A A⁺ is an orthogonal projector, so ‖M x‖ ≤ ‖x‖ for every cue x. In this cycle ‖cue‖ = {FAIL['norm_cue']:.1f} and ‖output‖ = {FAIL['norm_pinv_output']:.1f}. "
-       "A projector cannot enlarge the norm of a perturbation of a vector that lies in the span of the keys, although individual coordinates can get worse.")
-bullet(f"It is not caused by the rounding-level direction of Section 3.9: with that direction removed the error is {f3(FAIL['rmse_pinv_numerical_rank'])}, no better. The data show that removing the ninth direction leaves the PS4 error essentially intact; they do not isolate what causes it.")
-bullet(f"The cycle is atypical: its standardized vector has norm {FAIL['norm_clean']:.1f}, against a median of {FAIL['median_norm_test_cycle']:.1f} over the test cycles. The cue (with the hidden sensor set to 0) lies outside the span of the stored keys, "
-       "and a projection onto that span can place a hidden coordinate farther from the truth than zero fill did even though the norm does not grow (a two-dimensional example is in the tests). We have not isolated why the hidden PS4 standard deviation comes out at "
-       f"{FAIL['pseudo_inverse'][1]:.1f}: we report the observation, not a cause.")
-bullet(f"Over all test cycles and single-sensor faults of seed 0 (this is seed 0 only) the nearest signature has the smaller error {R.FAIL['nearest_beats_pinv_share']:.0%} of the time ({R.FAIL['nearest_beats_pinv_numerical_rank_share']:.0%} against the rank-{R.F0['numerical_rank']} pseudo-inverse).")
-bullet(f"This failure is also an unfamiliar cue: its distance to the nearest stored pattern is {ps4g['centroid']['score']:.2f}, against a validation threshold of {ps4g['centroid']['threshold']:.2f}, and the gate of Section 3.10 flags it.")
-figure("fig4_gram_matrix.png", "AᵀA for the stored keys of seed 0, on a signed colour scale: large positive off-diagonal entries are the cross-talk, and negative cosines (down to the minimum shown in the title) are possible.", 7)
-
-doc.add_heading("3.9 Numerical rank and a singular-value cutoff (our numerical variation)", 2)
-para(f"Why look. Section 2 showed that the {q0} stored keys are dependent by construction. The chapter's formula A⁺ = (AᵀA)⁻¹Aᵀ needs independent keys; numpy.linalg.pinv instead uses the singular value decomposition and, called with no argument, sets "
-     f"singular values at or below {R.F0['pinv_rcond']:.0e} times the largest to zero. The smallest singular value of A (seed 0) is {R.F0['sigma_rel'][-1]:.1e} times the largest: {R.F0['sigma_min_over_pinv_rcond']:.0f} times above that cutoff, and "
-     f"{R.F0['sigma_min_over_matrix_rank_rtol']:.1f} times above the matrix_rank default of {R.F0['matrix_rank_rtol']:.1e}. Both retain it, so the plain pseudo-inverse keeps one direction that carries no information: it is created by rounding. "
-     f"Its effect is a spurious extra projection of norm {R.F0['pinv_spurious_direction_norm']:.2f}. The rank-{R.F0['numerical_rank']} results below use our own diagnostic tolerance of {R.F0['diagnostic_rtol']:.0e}.")
-figure("fig13_svd_cutoff.png", "Left: singular values of the stored keys A (seed 0) with the three different cutoffs drawn separately. Right: test error of the truncated pseudo-inverse against the number of singular values kept.", 16)
-cut_rows = [["plain numpy B A⁺ (chapter baseline, keeps 9)", f3(chap_k1), f3(float(R.CUT[R.CUT.variant == 'chapter_pinv']['test_k2'].mean())), f3(float(R.CUT[R.CUT.variant == 'chapter_pinv']['test_k1_noise0.5'].mean()))]]
-for r_ in (8, 6, 5, 4, 3):
-    d_ = R.CUT[R.CUT.variant == f"rank_{r_}"]
-    cut_rows.append([f"truncated, keep {r_}" + (" (the genuine rank: rounding direction removed)" if r_ == R.F0["numerical_rank"] else ""), f3(float(d_["test_k1"].mean())), f3(float(d_["test_k2"].mean())), f3(float(d_["test_k1_noise0.5"].mean()))])
-sel_all = R.CUT[R.CUT.selected]
-cut_rows.append([f"truncated, rank chosen on validation (per seed: {', '.join(str(x) for x in sel_ranks)})", f3(float(sel_ps.mean())), f3(float(sel_all['test_k2'].mean())), f3(float(sel_all['test_k1_noise0.5'].mean()))])
-cut_rows += [["nearest stored signature", f3(m1["nearest_prototype"]), f3(m2["nearest_prototype"]), f3(noise[0.5]["nearest_prototype"])], ["mask-aware ridge (our extension)", f3(m1["masked_ridge"]), f3(m2["masked_ridge"]), f3(noise[0.5]["masked_ridge"])]]
-table(cut_rows, ["Memory", "1 hidden", "2 hidden", "1 hidden, noise σ = 0.5"], f"Test error on the hidden features (standardized units, mean over {R.SEEDS} seeds). The truncated pseudo-inverse keeps only the r largest singular values of A.", [8.6, 2.4, 2.4, 3.4], 8.5)
-para(f"What we did. The plain numpy pseudo-inverse stays the chapter baseline in every table. As a small numerical experiment we keep only the r largest singular values of A (r = 8, ..., 2), choosing r per seed on the validation cycles "
-     f"with the same noisy cues and masks as for λ; the test errors of every r are shown, so the selection hides nothing. This truncation is our variation, not a formula of Chapter 2.")
-para(f"What we found. (1) Removing only the rounding-level direction (keeping {R.F0['numerical_rank']}) lowers the hidden-sensor error from {f3(chap_k1)} to {f3(rank8_k1)}, in {n_r8} of {R.SEEDS} seeds. "
-     f"(2) The rank chosen on validation ({', '.join(str(x) for x in sel_ranks)}) gives {f3(float(sel_ps.mean()))} ± {float(sel_ps.std(ddof=1)):.3f}: better than the plain pseudo-inverse in {n_sel_chap} of {R.SEEDS} seeds, better than the nearest "
-     f"signature ({f3(m1['nearest_prototype'])}) in {n_sel_near} of {R.SEEDS} seeds, and not as good as the mask-aware ridge ({f3(m1['masked_ridge'])}; the truncation is better in {n_sel_ridge} of {R.SEEDS} seeds). "
-     f"(3) Error correction after {MAXE} epochs ({f3(m1['error_correction'])}) is almost the rank-{R.F0['numerical_rank']} pseudo-inverse ({f3(rank8_k1)}), which is why it beat the plain pseudo-inverse in Section 3.1. "
-     "(4) Keeping fewer directions than the genuine rank acts like a low-dimensional (principal-direction) projection of the stored signatures and helps further; this is an observation about our data and not a general rule. "
-     "(5) The PS4 failure of Section 3.8 does not go away with truncation to the genuine rank. "
-     "Limits: the selection used five seeds on one rig; only the hidden-sensor error with simulated faults was studied; the error of the selected truncation has a large spread across seeds.")
-
-# ---- 3.10 the gate
-doc.add_heading("3.10 Flagging a cue the memory does not recognise (our accept/flag gate)", 2)
-para(f"Idea. A memory can recall its stored patterns exactly and still be asked about a cue that resembles none of them. A supervisory system that consumes the estimate would need to know when to seek another measurement. "
-     f"Using the same {q0} stored centroids, the same sensor masks and the same test cases as in Section 3.1, we compute for every cue one number that needs neither the hidden values nor a label: the root-mean-square difference, over the OBSERVED features only, "
-     f"between the cue and its nearest stored pattern. A large score means the cue is unlike every stored pattern. The threshold is the {pct(R.CFG['gate']['target_accept_fraction'])} quantile of this score over the validation cycles with one hidden sensor and no noise, "
-     "one threshold per seed and split type; it is then applied unchanged to every test condition, and nothing is searched on the test cycles. The score, the threshold rule, the metrics and the success criterion were written down in EXPERIMENT_PLAN.md before the scores existed; "
-     "they run on test cohorts that earlier experiments had already used, so the results are exploratory. Cases with a score at or below the threshold are 'accepted', the others 'flagged'. A flag does not reconstruct anything: "
-     "the estimate for a flagged case is as wrong as before.")
-gate_rows = []
-for m in ["pseudo_inverse", "error_correction", "nearest_prototype", "masked_ridge", "zero_fill"]:
-    for split in ("random", "grouped"):
-        gate_rows.append([NAME[m], "ordinary" if split == "random" else "grouped", pct(G(split, m, "accepted_frac")), f3(G(split, m, "rmse_all")), f"{f3(G(split, m, 'rmse_acc'))} ± {G(split, m, 'rmse_acc', stat='std'):.3f}",
-                          f"{f3(G(split, m, 'rmse_flag'))} ± {G(split, m, 'rmse_flag', stat='std'):.3f}", f3(G(split, m, "rmse_random_acc")), f3(G(split, m, "rmse_oracle_acc"))])
-table(gate_rows, ["Method", "split", "accepted", "all cases", "accepted cases", "flagged cases", "random subset, same size", "oracle, same size"],
-      f"Hidden-feature RMSE (standardized units) with ONE sensor hidden and no noise, test cycles, mean over {R.SEEDS} seeds (± std for the two gate columns). 'Random subset' accepts the same number of cases at random; 'oracle' accepts the cases with the smallest true error "
-      "(an unreachable bound). Zero fill is a control: its error does not depend on the cue's similarity to the stored patterns.", [3.6, 1.7, 1.5, 1.5, 2.2, 2.2, 1.9, 1.7], 7.5)
-figure("fig15_gate.png", "Left and middle: error of the accepted cases when the cases with the smallest gate score are accepted first (risk-coverage), for the ordinary and the grouped split; dotted: accepting at random; dashed grey: the oracle. Right: accepted (solid) against flagged (hatched) error at the validation-chosen threshold.", 16)
-para(f"Result. With the threshold chosen on validation cycles, the gate accepts {pct(G('random', GP, 'accepted_frac'))} of the ordinary test cases and {pct(G('grouped', GP, 'accepted_frac'))} of the grouped ones (the validation target was {pct(R.CFG['gate']['target_accept_fraction'])}). "
-     f"For the pseudo-inverse the error is {f3(G('random', GP, 'rmse_acc'))} on accepted cases, {f3(G('random', GP, 'rmse_flag'))} on flagged cases and {f3(G('random', GP, 'rmse_all'))} on all cases; a random subset of the same size would have {f3(G('random', GP, 'rmse_random_acc'))} "
-     f"and an oracle {f3(G('random', GP, 'rmse_oracle_acc'))}, so the gate reaches about {gain_vs_oracle:.0%} of the improvement the oracle reaches. The pre-stated criterion is met: the accepted error is below both the flagged error and the random-subset error in every one of the {R.SEEDS} seeds, "
-     f"in both split types, with one and with two hidden sensors, for the pseudo-inverse, error correction, the nearest signature and the mask-aware ridge. On the grouped split the pseudo-inverse figures are {f3(G('grouped', GP, 'rmse_acc'))} accepted and {f3(G('grouped', GP, 'rmse_flag'))} flagged.")
-tail_rows = []
-for m in ("pseudo_inverse", "masked_ridge", "nearest_prototype"):
-    for split in ("random", "grouped"):
-        tail_rows.append([NAME[m], "ordinary" if split == "random" else "grouped", f3(G(split, m, "p95_acc")), f3(G(split, m, "p95_flag")), pct(G(split, m, "bad_rate_all"), 1), pct(G(split, m, "bad_rate_acc"), 1),
-                          pct(G(split, m, "bad_flagged_share")), f"{G(split, m, 'spearman'):.2f}", f"{G(split, m, 'auroc'):.2f}"])
-table(tail_rows, ["Method", "split", "95th pct. error, accepted", "95th pct. error, flagged", "cases with error > 1", "... among accepted", "of those cases, flagged", "rank corr. score-error", "AUROC for error > 1"],
-      "Tail and detection, one sensor hidden, no noise (mean over 5 seeds). Error is the per-case hidden-feature RMSE; 'error > 1' means worse than one standardized unit. The flagged share of such cases is to be compared with the share of all cases that are flagged (about 18%).", [3.4, 1.6, 1.7, 1.7, 1.6, 1.6, 1.8, 1.6, 1.6], 7.5)
-para(f"What the gate does not do. It separates populations on average, but it ranks individual cases weakly: for the plain pseudo-inverse the rank correlation between score and error is {G('random', GP, 'spearman'):.2f} and the AUROC for detecting an error above 1 is {G('random', GP, 'auroc'):.2f} (it is {G('random', 'nearest_prototype', 'auroc'):.2f} for the nearest signature). "
-     f"The gate flags {pct(G('random', GP, 'bad_flagged_share'))} of the pseudo-inverse's bad cases while flagging about {pct(1 - G('random', GP, 'accepted_frac'))} of all cases, and {pct(G('random', GP, 'bad_rate_acc'), 1)} of the accepted estimates still have an error above 1 "
-     f"({pct(G('random', GP, 'bad_rate_all'), 1)} of all cases). An accepted estimate remains fallible. The results with two hidden sensors are the same in kind (pseudo-inverse {f3(G('random', GP, 'rmse_acc', k=2))} accepted against {f3(G('random', GP, 'rmse_flag', k=2))} flagged).")
-para(f"Noisy cues. With noise of σ = 0.5 on the observed features and the same threshold, the gate accepts only {pct(G('random', GP, 'accepted_frac', sigma=0.5), 1)} of the ordinary cases ({pct(G('grouped', GP, 'accepted_frac', sigma=0.5))} of the grouped ones): the score cannot tell a noisy cue from an unfamiliar one, "
-     f"and a threshold set without noise flags nearly every noisy cue. Among the cases it accepts the pseudo-inverse error is {f3(G('random', GP, 'rmse_acc', sigma=0.5))} against {f3(G('random', GP, 'rmse_flag', sigma=0.5))} flagged. We did not recalibrate for noise, so we make no claim about a noisy-cue gate.")
-doc.add_heading("Which sensors, and the PS4 case", 3)
-figure("fig16_gate_sensors.png", "Left: how often the gate accepts, sensor by sensor (dotted: the 80% validation target). Right: pseudo-inverse error of accepted and flagged cases for each hidden sensor, ordinary split, mean over 5 seeds.", 16)
-para(f"For every sensor the flagged cases have the larger error (ordinary and grouped splits), and the accepted fraction stays between {pct(sens.accepted_frac.min())} and {pct(sens.accepted_frac.max())}. "
-     f"The exception in substance is PS4. Its accepted and flagged errors are close ({f3(sens.loc['PS4', 'rmse_acc'])} against {f3(sens.loc['PS4', 'rmse_flag'])}, the smallest gap of the 14 sensors), and its accepted error is the largest of all sensors "
-     f"(the next largest is {f3(sens.rmse_acc.drop('PS4').max())}): for PS4 the gate gives almost no assurance. On the single PS4 failure case of Section 3.8 (seed 0, first test cycle) the gate does work: the score is {ps4g['centroid']['score']:.2f} against a threshold of {ps4g['centroid']['threshold']:.2f}, "
-     f"above {pct(ps4g['centroid']['score_percentile_among_test_cases'], 1)} of the test cases, so the estimate is flagged. One flagged failure does not make PS4 estimates trustworthy when they are accepted.")
-
-# ---- 3.11 keys
-doc.add_heading("3.11 Does the choice of stored keys matter? Nine real cycles instead of nine centroids", 2)
-para("The stored keys of every experiment above are k-means centroids, which are dependent by construction. As one controlled comparison we replace each centroid by the nearest not-yet-used REAL TRAINING cycle of the same pump state "
-     "(Euclidean distance in the 28 standardized features, centroids taken in column order), and hold everything else fixed: the same splits and scalers, the same masks and cues, the same methods and baselines, the same η and epoch limit, "
-     "λ chosen on validation cycles for each key set, and the same gate rule (80% validation quantile of the distance to the nearest stored pattern, which is now a real cycle). The rule and the metrics were written down before the scores existed (EXPERIMENT_PLAN.md); "
-     "the cohorts were already used, so this is exploratory. The numbers below average the ten runs of each key rule (five ordinary and five grouped splits).")
-
-
-def fm(fs, key, fmt=".3f", fn=np.mean, sub=None):
-    vals = [(f[key][sub] if sub else f[key]) for f in fs]
-    return format(float(fn(vals)), fmt)
-
-
-def frange(fs, fn, fmt=".1e"):
-    v = [fn(f) for f in fs]
-    return f"{min(v):{fmt}} to {max(v):{fmt}}"
-
-
-struct_rows = [["numerical rank (our 1e-10 tolerance)", f"{FC[0]['numerical_rank']} of {FC[0]['q']} in all 10 runs", f"{FR[0]['numerical_rank']} of {FR[0]['q']} in all 10 runs"],
-               ["smallest singular value / largest", frange(FC, lambda f: f["sigma_rel"][-1]), frange(FR, lambda f: f["sigma_rel"][-1], ".3f")],
-               ["condition number of A", frange(FC, lambda f: f["cond_A"]) + " (set by rounding)", frange(FR, lambda f: f["cond_A"], ".0f")],
-               ["mean |cosine| between different keys", fm(FC, "mean_abs_similarity"), fm(FR, "mean_abs_similarity")],
-               ["mean signed cosine", fm(FC, "mean_signed_similarity"), fm(FR, "mean_signed_similarity")],
-               ["largest cosine", fm(FC, "max_abs_similarity"), fm(FR, "max_abs_similarity")],
-               ["cross-talk: ‖B Aᵀ A − A‖ of the correlation memory", fm(FC, "stored_key_recall_error", ".2f", sub="correlation"), fm(FR, "stored_key_recall_error", ".2f", sub="correlation")],
-               ["clean-key recall error ‖B A⁺ A − A‖, plain pinv", frange(FC, lambda f: f["stored_key_recall_error"]["pseudo_inverse"]), frange(FR, lambda f: f["stored_key_recall_error"]["pseudo_inverse"])],
-               [f"error-correction training error after {MAXE} epochs", fm(FC, "ec_final_training_error", ".1e"), fm(FR, "ec_final_training_error", ".1e")]]
-table(struct_rows, ["Structure of the stored keys (q = 9, p = 28)", "9 centroids", "9 real training cycles"], "How the key choice changes the rank, the similarity and the cross-talk (ten runs per key rule).", [7.2, 4.6, 4.6], 8.5)
-km_rows = []
-for m in R.METHODS:
-    a_, b_, dd, sd, w_ = KD[("random", m)]
-    ag, bg, dg, sg, wg = KD[("grouped", m)]
-    km_rows.append([NAME[m], f3(a_), f3(b_), f"{dd:+.3f} (better in {w_} of 5)", f"{dg:+.3f} (better in {wg} of 5)"])
-table(km_rows, ["Method", "centroid keys (ordinary)", "real-cycle keys (ordinary)", "paired change, ordinary", "paired change, grouped"],
-      "Hidden-feature RMSE with one hidden sensor, no noise. Paired change = real-cycle keys minus centroid keys, per seed (negative: the real cycles help). Zero fill does not use the keys.", [3.9, 2.6, 2.7, 3.6, 3.6], 8)
-gk_rows = []
-for m in ("pseudo_inverse", "masked_ridge", "nearest_prototype"):
-    for split in ("random", "grouped"):
-        gk_rows.append([NAME[m], "ordinary" if split == "random" else "grouped", f"{pct(G(split, m, 'accepted_frac'))} / {pct(G(split, m, 'accepted_frac', keys='real_cycle'))}",
-                        f"{f3(G(split, m, 'rmse_acc'))} / {f3(G(split, m, 'rmse_acc', keys='real_cycle'))}", f"{f3(G(split, m, 'rmse_flag'))} / {f3(G(split, m, 'rmse_flag', keys='real_cycle'))}",
-                        f"{G(split, m, 'auroc'):.2f} / {G(split, m, 'auroc', keys='real_cycle'):.2f}"])
-table(gk_rows, ["Method", "split", "accepted (centroid / real)", "error, accepted", "error, flagged", "AUROC, error > 1"], "The accept/flag gate with each key set (one hidden sensor, no noise, mean over 5 seeds); in each cell: centroid keys / real-cycle keys.", [3.6, 1.8, 3.2, 3.0, 3.0, 2.6], 8)
-figure("fig17_key_choice.png", "Left: singular values of the stored keys (seed 0). Middle: hidden-feature error by method for the two key rules (ordinary split, mean and std over 5 seeds). Right: pseudo-inverse error of accepted and flagged cases for each key rule.", 16)
-para(f"Rank. Real cycles remove the dependence that the centroids have by construction: the numerical rank is {FR[0]['numerical_rank']} in every run, the smallest singular value is a genuine {frange(FR, lambda f: f['sigma_rel'][-1], '.3f')} of the largest, "
-     f"the condition number falls from about 5e13 to between {min(f['cond_A'] for f in FR):.0f} and {max(f['cond_A'] for f in FR):.0f}, and the chapter's identity B A⁺ A = A holds to machine precision, which now follows from the independence condition of the formula rather than from the projector argument. "
-     f"Cross-talk. The keys are somewhat less similar (mean |cosine| {fm(FR, 'mean_abs_similarity')} against {fm(FC, 'mean_abs_similarity')}) and the correlation memory's stored-key error is a little smaller ({fm(FR, 'stored_key_recall_error', '.2f', sub='correlation')} against {fm(FC, 'stored_key_recall_error', '.2f', sub='correlation')}), "
-     f"but the largest cosine is still about {fm(FR, 'max_abs_similarity', '.2f')}, so some pairs of keys remain nearly parallel and the correlation memory stays bad ({f3(KD[('random', 'correlation')][1])} against {f3(KD[('random', 'correlation')][0])}). "
-     f"Reconstruction. The hidden-feature error of the plain pseudo-inverse hardly changes ({f3(KD[('random', 'pseudo_inverse')][1])} against {f3(KD[('random', 'pseudo_inverse')][0])}; change {KD[('random', 'pseudo_inverse')][2]:+.3f} ± {KD[('random', 'pseudo_inverse')][3]:.3f}), "
-     f"and the best method gets worse: the mask-aware ridge goes from {f3(KD[('random', 'masked_ridge')][0])} to {f3(KD[('random', 'masked_ridge')][1])} (worse in all {R.SEEDS} seeds), error correction from {f3(KD[('random', 'error_correction')][0])} to {f3(KD[('random', 'error_correction')][1])}. "
-     f"Note what this does not reproduce: removing only the rounding-level direction from the centroid memory gave {f3(rank8_k1)} (Section 3.9), lower than the real-cycle pseudo-inverse. A real cycle is also a noisier representative of a pump state than the mean of its cluster, "
-     f"which is a possible reason why the nearest-signature baseline ({f3(KD[('random', 'nearest_prototype')][1])} against {f3(KD[('random', 'nearest_prototype')][0])}) and the ridge do not gain, though we did not test it. "
-     f"The gate. With real-cycle keys the gate behaves the same way: it accepts {pct(G('random', GP, 'accepted_frac', keys='real_cycle'))} of the ordinary cases, the pseudo-inverse error is {f3(G('random', GP, 'rmse_acc', keys='real_cycle'))} accepted against {f3(G('random', GP, 'rmse_flag', keys='real_cycle'))} flagged "
-     f"(centroids: {f3(G('random', GP, 'rmse_acc'))} and {f3(G('random', GP, 'rmse_flag'))}), the accepted error is below the flagged and random-subset errors in every seed, and the PS4 failure case is flagged again (score {ps4r['score']:.2f}, threshold {ps4r['threshold']:.2f}). "
-     "The ranking quality of the score moves in no consistent direction (AUROC up for the pseudo-inverse, down for the nearest signature). In short: the choice of keys changes the rank and conditioning of the memory a great deal and the recovery and the gate very little.")
-
-# ---- 3.12 demo
-doc.add_heading("3.12 One held-out case, followed through the whole sequence", 2)
-ck, rk = ps4d["keys"]["centroid"], ps4d["keys"]["real_cycle"]
-tk = typd["keys"]["centroid"]
-para(f"The offline demo (python -I demo/offline_demo.py) reads the saved results, needs no data download and does no training. Its main case is the PS4 failure of Section 3.8: seed 0, ordinary split, test cycle {ps4d['cycle_in_test']}, sensor {ps4d['sensor']} declared missing "
-     f"(hidden features {', '.join(ps4d['hidden_features'])}, true values {ck['truth_hidden'][0]:.2f} and {ck['truth_hidden'][1]:.2f}). The same damaged cue goes through every method. With centroid keys the hidden-feature errors are: "
-     f"correlation {ck['rmse_hidden']['correlation']:.2f}, pseudo-inverse {ck['rmse_hidden']['pseudo_inverse']:.2f}, error correction {ck['rmse_hidden']['error_correction']:.2f}, mask-aware ridge {ck['rmse_hidden']['masked_ridge']:.2f}, zero fill {ck['rmse_hidden']['zero_fill']:.2f} and nearest signature {ck['rmse_hidden']['nearest_prototype']:.2f}. "
-     f"The gate score is {ck['score']:.2f} against a threshold of {ck['threshold']:.2f}: FLAGGED. With nine real training cycles instead (rank {rk['numerical_rank']} instead of {ck['numerical_rank']}) the score is {rk['score']:.2f} against {rk['threshold']:.2f}, again flagged, and the memories fail in the same way "
-     f"(pseudo-inverse {rk['rmse_hidden']['pseudo_inverse']:.2f}, ridge {rk['rmse_hidden']['masked_ridge']:.2f}); the nearest stored real cycle happens to share the hidden values here (error {rk['rmse_hidden']['nearest_prototype']:.2f}). "
-     f"As a contrast, the typical accepted case (test cycle {typd['cycle_in_test']}, sensor {typd['sensor']}, the accepted case whose pseudo-inverse error is closest to the accepted median) has score {tk['score']:.2f} against {tk['threshold']:.2f}: ACCEPTED, "
-     f"with pseudo-inverse error {tk['rmse_hidden']['pseudo_inverse']:.2f}, ridge {tk['rmse_hidden']['masked_ridge']:.2f}, zero fill {tk['rmse_hidden']['zero_fill']:.2f}. These are two cases chosen to illustrate the sequence, not evidence.")
-figure("fig18_demo_ps4.png", "The PS4 failure case, followed from the damaged cue to the decision, with the two key rules. Top: the hidden features, their true values and every method's estimate. Bottom: where the case falls among all one-hidden-sensor test cases of that run, against the validation threshold.", 15.5)
-
-# ---------------------------------------------------------------------------------------------------------------- discussion
-doc.add_heading("4. Discussion", 1)
-bullet("The course theory predicts what we see. Non-orthogonal keys give the correlation memory a large cross-talk term, and with keys this similar it is useless. The pseudo-inverse fixes exact recall of stored keys and depends only on the span of the keys.")
-bullet("The chapter's independence assumption (slide 14) failed for our stored keys, by construction, and numpy's reported rank hid this. The orthogonal-projector view M = A A⁺ remains valid, and recall of the stored keys is still exact in exact arithmetic, but the plain numerical "
-       "pseudo-inverse then contains a rounding artifact; a numerical-rank check is needed before quoting rank and condition number. Choosing real cycles as keys removes the issue, but not the weakness in recovery.")
-bullet(f"Exact recall of stored keys is not the same as good repair of a damaged cue. In the measured conditions the pseudo-inverse memory is not better than simple alternatives for the hidden sensors: copying the nearest signature scores {f3(m1['nearest_prototype'])} against {f3(m1['pseudo_inverse'])}, and a method that knows the mask scores {f3(m1['masked_ridge'])}. "
-       f"On the whole vector, nothing hidden and no noise gives zero error for copying the cue ({f3(f0['zero_fill'])}); with two hidden sensors the memories ({f3(f2['error_correction'])} to {f3(f2['pseudo_inverse'])}) are no better than zero fill ({f3(f2['zero_fill'])}); and at σ = {smax:g} with nothing hidden the mask-aware ridge ({f3(noise0[smax]['masked_ridge'])}) and the nearest signature ({f3(noise0[smax]['nearest_prototype'])}) leave the least noise.")
-bullet("The honest outcome for the chapter's methods is therefore mixed: they are far better than the correlation memory and than doing nothing on the hidden sensors, but a one-line baseline is better, and we report this instead of searching for a setting in which the memory wins.")
-bullet("The memory's capacity is limited by the dimension p, and in our experiment more stored patterns increased the error long before q could reach p.")
-bullet(f"The same stored patterns support a modest gate. Distance to the nearest stored pattern, measured on the observed part of the cue, selects cases whose estimates are on average {pct(1 - G('random', GP, 'rmse_acc') / G('random', GP, 'rmse_random_acc'))} more accurate than a random subset of the same size (pseudo-inverse, ordinary split), consistently across seeds and key rules. "
-       "It also flags the one dramatic failure we examined. But it does not identify individual wrong estimates reliably, it gives almost no assurance for PS4, and it cannot distinguish noise from unfamiliarity. A supervisory system should therefore treat 'accepted' as 'less likely to be wrong', never as certified.")
-bullet("Taken together, the chapter's three methods behave as the theory says, with one caveat we found only by checking the numerics (Section 3.9). Our own additions, the mask-aware ridge, the truncated pseudo-inverse and the gate, are small, "
-       "explainable changes; none is a formula of Chapter 2.")
-
-doc.add_heading("5. Limitations", 1)
-for t_ in ["Faults are simulated on clean cycles of one laboratory rig; real sensor failures (drift, stuck values, partial outages) may behave differently. No controller, plant model or closed loop is evaluated, and the dataset contains no actuator commands to build one from.",
-           "Features are cycle means and standard deviations. We did not perturb the raw 100 Hz samples before feature extraction.",
-           "The stored signatures are k-means centroids (and, in Section 3.11, nearest real cycles). Because of how the centroids are built they are linearly dependent (Section 3.9), and one of the clusters may contain a single cycle. A different choice of signatures could change the ranking.",
-           "The protocol is a fixed, documented configuration, not a pre-registration. Within a seed and split type every sweep reuses one test cohort (q, similarity, noise, rank, key choice, gate), and the failure case is selected from test outcomes, so those analyses are descriptive or exploratory; "
-           "the best q of Section 3.3 was read off test results and not tuned on validation cycles. Only λ, the truncation rank and the gate threshold were chosen on validation cycles. The gate and key-choice designs were written down before their scores existed (EXPERIMENT_PLAN.md) but run on already-used cohorts.",
-           "The truncated pseudo-inverse, the mask-aware ridge and the gate are our own variations; their advantage is shown on one rig, one fault simulation and five seeds.",
-           f"With {R.SEEDS} seeds, the paired comparisons describe consistency of the sign, not a significance test, and the five seeds are not independent evidence: seeds share test cycles, and the ordinary and grouped cohorts differ in size and content.",
-           "A hidden sensor removes both its mean and its standard deviation; hiding only one of them is a different, easier problem.",
-           "The gate threshold targets 80% acceptance on validation cycles; that coverage is a choice, not an optimum, and the gate is not calibrated for noise. Accepted estimates are fallible and a flag does not repair an estimate.",
-           "Chapter 2 Exercise 1 (slide 15) has no printed solution in the course PDF; our values for it are our own computation and should be re-derived by hand. Exercise 2 (slide 16) is not reproduced. Our transcription of Exercise 3 has not yet been compared with the original PDF.",
-           "This is sensor-validation research on a module. It does not show deployment reliability and it is not a controller."]:
-    bullet(t_)
-
-doc.add_heading("6. Reproducibility", 1)
-V = R.RES["versions"]
-para(f"Code, configuration (hash {R.RES['config_hash']}), the results files and the tests are in the project folder. One command regenerates every number and figure (python -I run_all.py), in a single thread so that a rerun gives "
-     f"identical numbers on the same machine and library versions. Versions of the run in this repository: Python {V['python']}, NumPy {V['numpy']}, pandas {V['pandas']}, scikit-learn {V['scikit-learn']}, Matplotlib {V.get('matplotlib', 'n/a')}; requirements-tested.txt pins the whole environment. "
-     f"The test suite ({R.N_TESTS} tests, python -m pytest tests -q) checks the mathematics, the absence of leakage (the stored memory is unchanged when test or validation cycles are altered, and the gate threshold and the real-cycle keys use training or validation cycles only), that every λ and rank candidate is scored on "
-     "identical validation cues, that the gate's cues and errors equal the main experiment's, the fairness of the corruption and determinism. Numbers that depend on rounding (the computed pseudo-inverse residual, the condition number) differ in later digits between library versions. "
-     "Data: UCI dataset 447, zip SHA-256 24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2.")
-
-doc.add_heading("7. Authors, contributions and use of AI assistance", 1)
+# ------------------------------------------------------------------------------------------------ declarations
+h1("Declarations")
 if R.CONTRIBUTIONS_COMPLETE:
-    for c_ in R.CONTRIBUTIONS:
-        bullet(c_)
+    para("[b]Author contributions.[/b] " + " ".join(R.CONTRIBUTIONS), indent=False)
 else:
-    para("[Author names and individual contributions: to be completed by the authors, truthfully, in project_meta.json. Both authors should be able to explain B Aᵀ, B A⁺, why the stored keys are unit length, what the rank condition means, how the missing sensors "
-         "were simulated, how the gate threshold is chosen, and why the nearest-signature baseline is competitive.]", italic=True)
+    para("[b]Author contributions.[/b] [i][Individual contributions: to be completed by the authors, truthfully, in project_meta.json.][/i]", indent=False, align=WD_ALIGN_PARAGRAPH.LEFT)
 if R.AI_STATEMENT:
-    para(R.AI_STATEMENT)
+    para("[b]Use of AI assistance.[/b] " + R.AI_STATEMENT, indent=False)
 else:
-    para("[Statement on the use of AI assistance, according to the course rules: to be completed by the authors in project_meta.json.]", italic=True)
+    para("[b]Use of AI assistance.[/b] [i][Statement according to the course rules: to be completed by the authors in project_meta.json.][/i]", indent=False)
+para("[b]Data and code.[/b] UCI dataset 447 (Helwig, Pignanelli, Schütze; CC BY 4.0), archive SHA-256 24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2. Code, configuration, results and tests are in the project folder.", indent=False, align=WD_ALIGN_PARAGRAPH.LEFT)
 
-doc.add_heading("References", 1)
-for ref in ["H. Y. Kanaan, Artificial Intelligence Based Control Systems, Part II: Neural Networks, Chapter 2, Single-Layer Networks (course slides, 2021-2022), slides 3-18; Exercise 3 (slides 17-18) and Exercise 1 (slide 15) reproduced. Supplemental: final exam, autumn 2021, Exercice 4.",
-            "N. Helwig, E. Pignanelli, A. Schütze, Condition Monitoring of a Complex Hydraulic System Using Multivariate Statistics, Proc. I2MTC 2015, paper PPS1-39, Pisa, 2015, doi: 10.1109/I2MTC.2015.7151267 (the measurement paper cited by the UCI dataset). Dataset: Condition monitoring of hydraulic systems, UCI Machine Learning Repository, id 447, https://archive.ics.uci.edu/dataset/447",
-            "N. Helwig, A. Schütze, Detecting and compensating sensor faults in a hydraulic condition monitoring system, Proc. SENSOR 2015, oral presentation D8.1, Nuremberg, 2015, doi: 10.5162/sensor2015/D8.1 (context only: a different method and objective, listed in the dataset documentation; its scores are not comparable with ours).",
-            "NumPy documentation, numpy.linalg.pinv (default rcond 1e-15) and numpy.linalg.matrix_rank (default tolerance max(M, N)·eps). https://numpy.org/doc/stable/reference/generated/numpy.linalg.pinv.html"]:
-    bullet(ref)
-
-SAFE = {"ₖ": "_k", "ⱼ": "_j", "₀": "_0"}        # rare subscript letters that Calibri may lack: plain text is safer than a missing-glyph box
-
-
-def _clean_runs(paragraphs):
-    for p in paragraphs:
-        for r in p.runs:
-            for a, b in SAFE.items():
-                if a in r.text:
-                    r.text = r.text.replace(a, b)
-
-
-_clean_runs(doc.paragraphs)
-for t_ in doc.tables:
-    for row in t_.rows:
-        for c_ in row.cells:
-            _clean_runs(c_.paragraphs)
+# ------------------------------------------------------------------------------------------------ references
+h1("References")
+refs = ["H. Y. Kanaan, “Artificial Intelligence Based Control Systems, Part II: Neural Networks, Chapter 2: Single-layer networks,” course slides, USJ Master AI, 2021–2022, slides 3–18.",
+        "N. Helwig, E. Pignanelli, and A. Schütze, “Condition monitoring of a complex hydraulic system using multivariate statistics,” in Proc. IEEE I2MTC, Pisa, Italy, 2015, doi: 10.1109/I2MTC.2015.7151267.",
+        "“Condition monitoring of hydraulic systems,” UCI Machine Learning Repository, dataset 447. [Online]. Available: https://archive.ics.uci.edu/dataset/447",
+        "This project, extended technical report (every sweep, numerical-rank analysis, real-cycle keys): report/report_extended.docx; and TECHNICAL_DEFENSE_GUIDE.md."]
+for i_, ref in enumerate(refs, 1):
+    p = doc.add_paragraph()
+    p.paragraph_format.left_indent = Inches(0.25)
+    p.paragraph_format.first_line_indent = Inches(-0.25)
+    p.paragraph_format.space_after = Pt(1)
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    fill(p, f"[{i_}]\t{ref}", 8)
 
 out = HERE / "report.docx"
 doc.save(out)
 print("wrote", out, "| figures", fig_no[0], "| tables", tab_no[0])
-_open = R.placeholders([p.text for p in doc.paragraphs])
-if _open:
+open_ph = R.placeholders([p.text for p in doc.paragraphs])
+if open_ph or R.AUTHORS == R.PLACEHOLDER_AUTHORS:
     print("NOT FINAL: unresolved placeholders for the authors to complete:")
-    for _p in _open:
-        print("  -", _p[:90].encode("ascii", "replace").decode(), "...")
+    for _p in sorted(set(open_ph)):
+        print("  -", _p[:100].encode("ascii", "replace").decode())

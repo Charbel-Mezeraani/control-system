@@ -1,4 +1,4 @@
-LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: random split, seed 0, 9 stored patterns, ridge lambda 0.1
+LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: random split, seed 0, 9 stored patterns, ridge lambda 0.1   decision policy validity-v2+assumed-pressure-floor
 ==============================================================================================================
 1. The measured cycle and the SIMULATED outage
    Sensor(s) PS4 declared MISSING: PS4_mean, PS4_std are withheld (the recovery function receives NaN there).
@@ -11,13 +11,17 @@ LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: ran
 2. PROPOSAL (computed from the observed readings only; nothing hidden has been shown yet)
    PS4: estimated 60 s mean -5.2084 bar, standard deviation 0.5904 bar
    gate score 3.984   threshold (validation) 0.464   -> FLAG
-   FLAG: gate score 3.984 is above the threshold 0.464: the observed readings are unlike every stored pattern; the ridge estimate is shown for analysis only, NOT as an accepted replacement (applies to the mask-aware ridge estimate only)
-   latency: feature preparation 0.746 ms (60 s raw samples -> 28 features; stored-feature agreement 4.3e-11); inference (ridge estimate + gate) first call 0.735 ms, median of 100 calls 0.363 ms
-   This is a measured latency of a 60-second summary model, not real-time control; the result is a supervisory proposal.
+   FLAG: PS4: assumed-implausible mean: estimated mean -5.208 bar is below the assumed floor -1.01325 bar (assumption: gauge sensor at standard atmosphere; PS4's reference is not documented); gate score 3.984 is above the threshold 0.464: the observed readings are unlike every stored pattern; the ridge estimate is shown for analysis only, NOT as an accepted replacement (applies to the mask-aware ridge estimate only)
+   cue source: computed from the raw 60 s samples of the 13 observed sensors
+   feature preparation (mean and std of those sensors' raw samples, already in memory; disk reading EXCLUDED): first call 1.300 ms, median 1.010 ms
+      (reading the raw files from disk took 25.1 ms and is not counted; the cue agrees with the saved observed features to 4.3e-11)
+   inference = recover() on the cue (validation, standardization, ridge solve, gate score; raw reading and feature preparation EXCLUDED): first call 1.284 ms, median of 100 calls 0.884 ms
+   These are measured latencies of a 60-second summary model on this machine, not real-time control; the result is a supervisory proposal.
 
 3. REVEAL: what was withheld
    PS4: measured mean 0.0000 bar, std 0.0000 bar   | estimate mean -5.2084 (error -5.2084), std 0.5904 (error +0.5904)
    hidden-feature RMSE of the proposal, standardized units: 1.373   (the project's 'bad case' line is 1.0)   decision was FLAG
+   the hidden sensor's raw samples were opened only now; their mean and std agree with the saved measured values to 0.0e+00
    condition label of this cycle (never used by the recovery): {'cooler': 3, 'valve': 100, 'pump': 0, 'accumulator': 130, 'stable': 1}
 
 4. The SAME cue through the Chapter 2 memories (explanation of the mechanism, not competing workflows)
@@ -29,5 +33,7 @@ LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: ran
    mask-aware ridge  <- the proposal      estimate (PS4_mean -5.208, PS4_std 0.590)   hidden-feature RMSE 1.37
 
 5. What this does and does not show
-   One illustrative held-out case, not evidence. An ACCEPT means only 'the observed readings resemble a stored pattern': accepted ridge cases still have occasional large errors.
+   One illustrative held-out case, not evidence. An ACCEPT means only 'the observed readings resemble a stored pattern' and the estimate passed the validity checks of the decision policy shown above
+   (finite, std >= 0 and, post hoc, a pressure mean not below -1.01325 bar). That floor is an ASSUMPTION (a gauge sensor at standard atmosphere; the dataset does not say whether PS4 is gauge or absolute),
+   not a guaranteed limit: accepted ridge cases still have occasional large errors, and pressure estimates between -1.013 bar and 0 are not excluded.
    A FLAG does not repair the estimate. The outage is simulated on measured data; the supervisory system that would use the label is a proposal, not a tested controller.
