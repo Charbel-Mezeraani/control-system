@@ -12,7 +12,7 @@ not a tested real-time controller and not a claim about deployed reliability. An
 Code, results, report and slides are regenerated from one source tree (Python 3.12.10, NumPy 2.4.6, pandas 2.3.3, scikit-learn 1.7.2, Matplotlib 3.10.0; the exact environment is in
 [requirements-tested.txt](requirements-tested.txt)): 122 tests pass (61 course and experiment tests, 45 for the runtime recovery and live demo, 8 for the report and talk files, 8 for the defense guide). The headline table of the earlier saved run is reproduced exactly (`summary.csv`, 222 rows, difference 0.0).
 The QA blockers are addressed (see "QA status" in [PROJECT_STATUS_AND_NEXT_STEPS.md](PROJECT_STATUS_AND_NEXT_STEPS.md)); two added experiments were specified in [EXPERIMENT_PLAN.md](EXPERIMENT_PLAN.md)
-before their scores existed. **Still for the authors to complete, because only they can do it truthfully:** submission date, individual contributions and the AI-assistance statement
+before their scores existed. **Still for the authors to complete, because only they can do it truthfully:** submission date and individual contributions (an AI-assistance statement is optional and has no placeholder)
 (fill [project_meta.json](project_meta.json); the names are filled; the builders print "NOT FINAL" until the rest is), and the comparison of the Chapter 2 exercise values with the original course PDF (set
 `course_pdf_exercises_checked` to true afterwards).
 
@@ -27,10 +27,10 @@ before their scores existed. **Still for the authors to complete, because only t
 | `src/evaluate.py`, `src/figures.py` | experiments and figures |
 | `config.json` | the fixed experiment configuration (a documented protocol, not a pre-registration; see its `protocol_note`) |
 | `EXPERIMENT_PLAN.md` | the written design of the gate and key-choice experiments, dated before their scores existed |
-| `project_meta.json` | names, date, contributions, AI statement: the one place the authors fill in |
+| `project_meta.json` | names, date, contributions: the one place the authors fill in (an AI statement is optional and only printed if added) |
 | `run_all.py` | one command that regenerates every number and figure |
 | `src/recovery.py` | **runtime recovery API**: `recover(model, x_physical, missing)` returns the ridge estimate in physical units (mean and std), the repaired vector (observed readings copied through), ACCEPT/FLAG, score, threshold and model identity; bad inputs raise or FLAG, never a silent ACCEPT |
-| `src/masked_learning.py`, `src/masked_learning_experiment.py`, `results/masked_learning_*.csv` | **tested comparison**: the Chapter 2 error-correction rule learns a 2 × 26 observed → hidden readout per one-sensor mask from the stored TRAIN keys (learning rate and stopping epoch chosen on validation cycles); `recovery.py::learned_estimate` applies the stored weights to the same cue; the five-seed comparison is exploratory (reused test cohorts). **Ridge stays the live estimator**; `recover()` and its ACCEPT/FLAG decision do not use the readouts |
+| `src/masked_learning.py`, `src/masked_learning_experiment.py`, `results/masked_learning_*.csv` | **tested comparison**: the Chapter 2 error-correction rule learns a 2 × 26 observed → hidden readout per one-sensor mask from the stored TRAIN keys (learning rate and stopping epoch chosen on validation cycles); `recovery.py::learned_estimate` applies the stored weights to the same masked cue, and the demo shows that estimate before the reveal beside the ridge, labelled a tested candidate with no ACCEPT/FLAG decision; the five-seed comparison is exploratory (reused test cohorts). **Ridge stays the live estimator**; `recover()` and its ACCEPT/FLAG decision do not use the readouts |
 | `src/recovery_audit.py` | runs the real `recover()` over every test cycle and sensor; writes `results/recovery_audit.csv` with the invalid-output rate next to the saved benchmark |
 | `demo/live_demo.py` | **live demo**: choose a held-out cycle and one or two missing sensors, see the proposal and decision, then reveal the withheld measurements and the Chapter 2 comparison (offline, from `results/live_demo_bundle.npz`) |
 | `demo/offline_demo.py` | static fallback: prints the saved values of one held-out case (no data, no training, no internet) |
@@ -98,8 +98,7 @@ A second comparison replaces the nine centroids by the nearest nine real trainin
 - The course PDF is Professor Kanaan's Chapter 2 (slides 3–18). Exercise 3 (slides 17–18) is reproduced from our transcription, which has **not yet been compared with the original PDF**; Exercise 1 (slide 15) has no printed solution, so our values need a hand derivation. The 2021 exam Exercice 4 is a supplement.
 - Numbers that depend on rounding (the computed pseudo-inverse residual, the condition number) change in later digits with the library versions.
 
-## Authors, contributions and use of AI assistance
+## Authors and contributions
 
-Complete [project_meta.json](project_meta.json) according to your course's rules and the truth: exact names, each person's actual contribution, the submission date, and an AI-assistance statement
-if an assistant helped write code or text. Both authors must be able to explain every equation and result. Data credit: the dataset's measurement paper is Helwig, Pignanelli and Schütze (I2MTC 2015,
+Complete [project_meta.json](project_meta.json) according to your course's rules and the truth: exact names, each person's actual contribution and the submission date. An AI-assistance statement is optional: the documents print none unless you add an `ai_assistance_statement` string to that file. Both authors must be able to explain every equation and result. Data credit: the dataset's measurement paper is Helwig, Pignanelli and Schütze (I2MTC 2015,
 doi 10.1109/I2MTC.2015.7151267); the sensor-fault paper listed in its documentation is Helwig and Schütze (SENSOR 2015, D8.1) and is context only.

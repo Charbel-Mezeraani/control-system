@@ -1,7 +1,7 @@
 """Builds report/report.docx: the eight-page, two-column, IEEE-style submission report. Run: python report/build_report.py   (then export to PDF and count the pages; see FINAL_QA_AND_HANDOFF.md)
 
 Every number is read from results/ (claims.py asserts each qualitative claim against the data first). The live-example numbers are computed by running the real recover() on the saved bundle.
-Names, date, contributions and the AI statement come from project_meta.json and are never invented: while a field is empty the report keeps a visible placeholder and this script prints NOT FINAL.
+Names, date and contributions come from project_meta.json and are never invented: while a field is empty the report keeps a visible placeholder and this script prints NOT FINAL. An AI-assistance statement is optional: it is printed only if the authors fill it in.
 The long technical write-up with every sweep is report/build_report_extended.py (report_extended.docx).
 """
 import datetime as dt
@@ -344,7 +344,7 @@ para("The module takes one measured 60 s cycle in which one or two sensors are [
      "commands, so every outage is [b]simulated[/b] on held-out measured cycles, and the supervisory system that would use the output is a proposal, not something we built. The module is a memory neural network in the sense of Chapter 2 (stored patterns, weighted readouts) with a ridge solve and a distance gate, and it follows one chain: known outage → stored patterns → proposed reading → ACCEPT or FLAG → offline reveal. It has no classifier, no generative AI model and no actuator interface. [b]We do not claim[/b] that the module detects faults or finds which sensor failed (the missing sensor is an input), "
      "that it works in a deployed controller or a closed loop, or that it responds in real time: its inputs are statistics of a complete 60 s cycle, so a proposal can exist only after the cycle has ended.")
 para("Contributions: (i) a block-level description of the chain with the equations, the data each block is fitted on, and how its failures are handled; (ii) the correlation, pseudo-inverse and error-correction memories of Chapter 2 [1] implemented from scratch and checked against the course exercises; "
-     "(iii) three additions of ours, labelled as such: a mask-aware ridge recall, validity rules, and an observed-cue accept/flag gate; (iv) a leakage-safe evaluation and a live demonstration that computes the proposal first and reveals the measured value second; (v) an exploratory trained observed-to-hidden readout, stored with the model and shown beside the ridge after the reveal as a tested comparison, never as the decision.")
+     "(iii) three additions of ours, labelled as such: a mask-aware ridge recall, validity rules, and an observed-cue accept/flag gate; (iv) a leakage-safe evaluation and a live demonstration that computes the proposal first and reveals the measured value second; (v) an exploratory trained observed-to-hidden readout, stored with the model and shown beside the ridge before the reveal as a tested candidate with no ACCEPT / FLAG decision of its own, and scored with the ridge after the reveal.")
 
 para("[b]Related work.[/b] Estimating one failed sensor from redundant ones with an auto-associative neural network has been studied on a simulated turbofan engine [2]; that nonlinear network and its fault-detection results concern a different model and system, and we make no score comparison. "
      "The hydraulic data [3], [4] contain no failed sensors, which is why our outages are simulated.")
@@ -468,7 +468,7 @@ para("[b]A learned masked readout (exploratory).[/b] Equation (5) is a closed-fo
      "with the error-correction rule of Chapter 2, and recalled ẑ_‹H› = W z_‹O›:", keep_next=True)
 eq("W ← W + η (v_‹k› − W u_‹k›) u_‹k›ᵀ", 7)
 para(f"Only the stored training-derived keys are used for learning. The learning rate (0.1, 0.5 or 1) and the stopping epoch (a fixed grid up to {max(__import__('masked_learning').EPOCH_GRID)}) were chosen on validation cycles, one choice per seed and split, on the same cues as the ridge λ. "
-     "Because A_‹H›(A_‹O›ᵀA_‹O› + λI)^‹−1›A_‹O›ᵀ is the exact minimizer of ‖A_‹H› − W A_‹O›‖² + λ‖W‖², training with that penalty to convergence returns the ridge (tested), and early stopping acts like λ, but the selected early-stopped weights are close to, not identical with, the ridge: equivalence, not improvement, is the expected outcome (Section VII). The selected weights are trained once, when the model is built, and stored with it under an identity that covers the keys, the two settings and the weights; at run time nothing is refitted. The demonstration applies them to the same cue and mask after the reveal, labelled a tested comparison, and recover() with its gate and validity policy uses the ridge only.")
+     "Because A_‹H›(A_‹O›ᵀA_‹O› + λI)^‹−1›A_‹O›ᵀ is the exact minimizer of ‖A_‹H› − W A_‹O›‖² + λ‖W‖², training with that penalty to convergence returns the ridge (tested), and early stopping acts like λ, but the selected early-stopped weights are close to, not identical with, the ridge: equivalence, not improvement, is the expected outcome (Section VII). The selected weights are trained once, when the model is built, and stored with it under an identity that covers the keys, the two settings and the weights; at run time nothing is refitted. The demonstration applies them to the same masked cue before the reveal, next to the ridge proposal and labelled a tested candidate with no decision (an invalid estimate is labelled invalid, not clamped), scores both after the reveal, and recover() with its gate and validity policy uses the ridge only.")
 
 # ------------------------------------------------------------------------------------------------ V. gate calibration
 h1("V. Calibrating the Gate Without Hidden Readings")
@@ -593,10 +593,8 @@ if R.CONTRIBUTIONS_COMPLETE:
     para("[b]Author contributions.[/b] " + " ".join(R.CONTRIBUTIONS), indent=False)
 else:
     para("[b]Author contributions.[/b] [i][Individual contributions: to be completed by the authors, truthfully, in project_meta.json.][/i]", indent=False, align=WD_ALIGN_PARAGRAPH.LEFT)
-if R.AI_STATEMENT:
+if R.AI_STATEMENT:                                                           # optional: no placeholder is printed when the authors have no statement to make
     para("[b]Use of AI assistance.[/b] " + R.AI_STATEMENT, indent=False)
-else:
-    para("[b]Use of AI assistance.[/b] [i][Statement according to the course rules: to be completed by the authors in project_meta.json.][/i]", indent=False)
 para("[b]Data and code.[/b] UCI dataset 447 (Helwig, Pignanelli, Schütze; CC BY 4.0), archive SHA-256 24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2. Code, configuration, results and tests are in the project folder.", indent=False, align=WD_ALIGN_PARAGRAPH.LEFT)
 
 # ------------------------------------------------------------------------------------------------ references

@@ -8,19 +8,24 @@ LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: ran
       PS6_std          0.0363 bar    (+8.94 training standard deviations)
       TS4_std          0.4317 °C     (+7.79 training standard deviations)
 
-2. PROPOSAL (computed from the observed readings only; nothing hidden has been shown yet)
+2. PROPOSALS (both computed from the SAME observed cue; nothing hidden has been shown yet)
+   RIDGE - the live proposal (this one carries the ACCEPT / FLAG decision):
    PS4: estimated 60 s mean -5.2084 bar, standard deviation 0.5904 bar
    gate score 3.984   threshold (validation) 0.464   -> FLAG
    FLAG: PS4: assumed-implausible mean: estimated mean -5.208 bar is below the assumed floor -1.01325 bar (assumption: gauge sensor at standard atmosphere; PS4's reference is not documented); gate score 3.984 is above the threshold 0.464: the observed readings are unlike every stored pattern; the ridge estimate is shown for analysis only, NOT as an accepted replacement (applies to the mask-aware ridge estimate only)
+   TRAINED NEURAL MEMORY - a tested candidate with NO ACCEPT / FLAG decision (no gate, no validity policy of its own; the decision above is the ridge's):
+      PS4: estimated 60 s mean -1.9782 bar, standard deviation 0.2809 bar   [valid: finite, standard deviation >= 0]
+      Chapter 2 error-correction rule, weights learned from the stored TRAIN patterns, learning rate 0.1 and stopping epoch 30 chosen on validation cycles (identity d7cfe6285020); not refitted here.
    cue source: computed from the raw 60 s samples of the 13 observed sensors
-   feature preparation (mean and std of those sensors' raw samples, already in memory; disk reading EXCLUDED): first call 1.099 ms, median 0.747 ms
-      (reading the raw files from disk took 21.9 ms and is not counted; the cue agrees with the saved observed features to 4.3e-11)
-   inference = recover() on the cue (validation, standardization, ridge solve, gate score; raw reading and feature preparation EXCLUDED): first call 1.277 ms, median of 100 calls 0.536 ms
+   feature preparation (mean and std of those sensors' raw samples, already in memory; disk reading EXCLUDED): first call 0.519 ms, median 0.499 ms
+      (reading the raw files from disk took 18.1 ms and is not counted; the cue agrees with the saved observed features to 4.3e-11)
+   inference = recover() on the cue (validation, standardization, ridge solve, gate score; raw reading and feature preparation EXCLUDED): first call 1.107 ms, median of 100 calls 0.610 ms
    These are measured latencies of a 60-second summary model on this machine, not real-time control; the result is a supervisory proposal.
 
 3. REVEAL: what was withheld
-   PS4: measured mean 0.0000 bar, std 0.0000 bar   | estimate mean -5.2084 (error -5.2084), std 0.5904 (error +0.5904)
-   hidden-feature RMSE of the proposal, standardized units: 1.373   (the project's 'bad case' line is 1.0)   decision was FLAG
+   PS4: measured mean 0.0000 bar, std 0.0000 bar   | ridge estimate mean -5.2084 (error -5.2084), std 0.5904 (error +0.5904)
+   ridge (live proposal): hidden-feature RMSE, standardized units: 1.373   (the project's 'bad case' line is 1.0)   decision was FLAG
+   PS4 trained neural memory (tested candidate, no decision): estimate mean -1.9782 (error -1.9782), std 0.2809 (error +0.2809)   hidden-feature RMSE 0.603   [valid: finite, standard deviation >= 0]
    the hidden sensor's raw samples were opened only now; their mean and std agree with the saved measured values to 0.0e+00
    condition label of this cycle (never used by the recovery): {'cooler': 3, 'valve': 100, 'pump': 0, 'accumulator': 130, 'stable': 1}
 
@@ -32,11 +37,10 @@ LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: ran
    error-correction memory                estimate (PS4_mean 2.494, PS4_std 1.183)   hidden-feature RMSE 2.16
    mask-aware ridge  <- the proposal      estimate (PS4_mean -5.208, PS4_std 0.590)   hidden-feature RMSE 1.37
 
-5. TESTED COMPARISON, not the live decision: the trained observed -> hidden memory on the SAME cue and mask
-   PS4: estimate mean -1.9782 bar (error -1.9782), std 0.2809 bar (error +0.2809)   hidden-feature RMSE 0.603   [the ridge proposal above: 1.373]
-   Chapter 2 error-correction rule: a 2 x 26 readout W learned from the stored TRAIN patterns (observed -> hidden rows), learning rate 0.1, stopping epoch 30 chosen on validation cycles,
-   stored in the model (identity d7cfe6285020), not refitted here. It has no gate and no validity policy: the FLAG above is the ridge's decision. If it were used, its estimate would be
-   finite: True; standard deviation non-negative: True (reported as computed, never clamped). Exploratory: the test cohorts of the five-seed comparison were reused.
+5. TESTED COMPARISON, not the live decision: the trained observed -> hidden memory (its estimate was fixed in section 2, from the same cue and mask; the reveal only scores it)
+   hidden-feature RMSE: trained neural memory 0.603 against ridge 1.373 on this one case. A 2 x 26 readout W learned from the stored TRAIN patterns (observed -> hidden rows) with the Chapter 2
+   error-correction rule, learning rate 0.1, stopping epoch 30 chosen on validation cycles, stored in the model (identity d7cfe6285020), not refitted here. It has no gate and no validity policy: the FLAG above is the
+   ridge's decision. Validity of its estimate: valid: finite, standard deviation >= 0. Exploratory: the test cohorts of the five-seed comparison were reused; one case proves nothing.
 
 6. What this does and does not show
    One illustrative held-out case, not evidence. An ACCEPT means only 'the observed readings resemble a stored pattern' and the estimate passed the validity checks of the decision policy shown above

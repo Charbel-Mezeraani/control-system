@@ -2,7 +2,7 @@
 Run: python slides/slide_figures.py && python slides/build_slides.py
 
 Every number comes from results/ through report/claims.py and report/livenums.py (qualitative claims are asserted against the data first); the diagrams come from slides/slide_figures.py. The builder checks that no text
-box is estimated to overflow and that every picture stays on the slide. Names, date and the AI statement come from project_meta.json and are never invented.
+box is estimated to overflow and that every picture stays on the slide. Names and date come from project_meta.json and are never invented.
 
 Speaking route (A and B are suggestions for the two presenters; the notes carry the same times; TECHNICAL_DEFENSE_GUIDE.md section 9 repeats this table and a test keeps them equal):
    0:00 1 title (A)  0:20 2 problem (A)  1:05 3 solution (A)  2:00 4 architecture (A)  3:15 5 course memories (B)  4:15 6 mask-aware reconstruction (B)  5:30 7 decision logic (B)

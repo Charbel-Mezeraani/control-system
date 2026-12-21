@@ -128,9 +128,8 @@ s = slide("B10  Reproducibility and sources")
 text(s, ["python run_all.py regenerates every number and figure (single thread); requirements-tested.txt pins the environment; the tests cover the mathematics, leakage, observed-value copy-through, the hidden-truth rule and the raw-file rule",
          "python src/recovery_audit.py runs the real recovery function over every test case under both decision policies; python src/gate_calibration.py records the threshold calibration; python src/negative_mean_check.py records the post-hoc pressure-floor diagnostic; python demo/live_demo.py is the live demo",
          "Data: UCI dataset 447 (Helwig, Pignanelli, Schütze; CC BY 4.0), archive SHA-256 24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2",
-         "H. Y. Kanaan, Neural Networks, Chapter 2 (course slides, 2021-2022). N. Helwig et al., I2MTC 2015, doi 10.1109/I2MTC.2015.7151267",
-         "Use of AI assistance: see the declaration in the report (to be completed by the authors)"], 0.6, 1.5, 12.2, 5.6, size=17, name="b10 bullets")
-notes(s, "Use if asked about reproducibility, leakage, sources or the AI-assistance statement.")
+         "H. Y. Kanaan, Neural Networks, Chapter 2 (course slides, 2021-2022). N. Helwig et al., I2MTC 2015, doi 10.1109/I2MTC.2015.7151267"], 0.6, 1.5, 12.2, 5.6, size=17, name="b10 bullets")
+notes(s, "Use if asked about reproducibility, leakage or sources.")
 
 # ---- B11
 s = slide("B11  Data overview (descriptive only)")

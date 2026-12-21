@@ -29,7 +29,7 @@ DATE = META["submission_date"] if _filled(META["submission_date"]) else PLACEHOL
 COURSE = META["course"]
 CONTRIBUTIONS = [f"{a['name']}: {a['contribution']}" for a in META["authors"] if _filled(a.get("name")) and _filled(a.get("contribution"))]
 CONTRIBUTIONS_COMPLETE = len(CONTRIBUTIONS) == len(META["authors"])
-AI_STATEMENT = META["ai_assistance_statement"] if _filled(META["ai_assistance_statement"]) else None
+AI_STATEMENT = META.get("ai_assistance_statement") if _filled(META.get("ai_assistance_statement")) else None        # optional: absent or empty means nothing is printed
 PDF_CHECKED = META.get("course_pdf_exercises_checked") is True
 
 

@@ -293,31 +293,31 @@ def protocol(counts, rows):
 
 # ------------------------------------------------------------------------------------------------ slide 9
 def demo_sequence(d):
-    """d: est, unit, score, tau (the ridge proposal and decision shown BEFORE Enter). Nothing the reveal shows (measured value, error, trained estimate) is drawn here: the audience must not see it in advance."""
+    """d: est, unit, score, tau (the ridge proposal and decision) and l_mean (the trained candidate's estimate): everything the screen shows BEFORE Enter, both computed from the same masked cue by
+    LiveSession.propose(). Nothing the reveal shows (the measured value, either error) is drawn here: the audience must not see it in advance."""
     fig, ax = _canvas(12.4, 5.2)                       # ymax = 41.9
-    y, h, w = 17.6, 17.4, 18.0
-    xs = [0.5, 20.8, 41.1]
-    ax.text(0.5, 38.9, "BEFORE ENTER · the audience sees the ridge proposal and its decision", fontsize=14, fontweight="bold", color=CYAN, va="center")
-    heads = ["1  HIDE", "2  PROPOSE", "3  DECIDE"]
-    bodies = ["TS3 mean and std\nare NaN\n13 sensors observed", f"estimate {d['est']:.2f} {d['unit']}\nscore s = {d['score']:.3f}\nτ = {d['tau']:.3f}", "ACCEPT\n\ns ≤ τ and\nvalidity passes"]
-    caps = ["cycle_cue(): NaN mask", "recover(): ridge", "gate + validity policy"]
-    for i, (x, hd, bd, cp) in enumerate(zip(xs, heads, bodies, caps)):
-        amber, accept = i == 0, i == 2
-        box(ax, x, y, w, h, "", fc=CYAN if accept else (BG if amber else PANEL), ec=AMBER if amber else CYAN, ls="--" if amber else "-", lw=2.4)
-        ax.text(x + w / 2, y + h - 3.0, hd, ha="center", va="center", fontsize=16.5, fontweight="bold", color=BG if accept else (AMBER if amber else CYAN))
-        ax.text(x + w / 2, y + h / 2 - 1.8, bd, ha="center", va="center", fontsize=15, color=BG if accept else INK, linespacing=1.3, fontweight="bold" if accept else "normal")
-        ax.text(x + w / 2, y - 1.8, cp, ha="center", va="center", fontsize=12, color=MUTED, style="italic")
-    for i in range(2):
-        arrow(ax, xs[i] + w + 0.2, y + h / 2, xs[i + 1] - 0.2, y + h / 2, lw=2.4)
-    ax.plot([64.2, 64.2], [14.6, 38.6], color=AMBER, lw=2.2, ls=(0, (4, 3)), zorder=0.5)
-    box(ax, 61.2, 24.4, 6.0, 3.8, "Enter", fc=BG, ec=AMBER, size=13, bold=True, color=AMBER, lw=2.0, rounding=1.2)
+    u = d["unit"]
+    ax.text(0.5, 38.9, "BEFORE ENTER · two proposals from the same masked cue", fontsize=14, fontweight="bold", color=CYAN, va="center")
+    box(ax, 0.5, 14.4, 15.6, 20.6, "", fc=BG, ec=AMBER, ls="--", lw=2.4)
+    ax.text(8.3, 31.6, "1  HIDE", ha="center", va="center", fontsize=16, fontweight="bold", color=AMBER)
+    ax.text(8.3, 24.0, "TS3 mean and std\nare NaN\n13 sensors\nobserved", ha="center", va="center", fontsize=14, color=INK, linespacing=1.3)
+    ax.text(8.3, 12.6, "cycle_cue(): NaN mask", ha="center", va="center", fontsize=12, color=MUTED, style="italic")
+    box(ax, 19.2, 24.6, 22.4, 10.4, f"2  RIDGE · live proposal\nestimate {d['est']:.2f} {u}\nscore s = {d['score']:.3f}, τ = {d['tau']:.3f}", fc=PANEL, ec=CYAN, size=13.2, lw=2.4)
+    box(ax, 44.0, 24.6, 15.0, 10.4, "3  DECIDE\nACCEPT\ns ≤ τ and\nvalidity passes", fc=CYAN, ec=CYAN, size=13.2, bold=True, color=BG, lw=2.4)
+    arrow(ax, 41.9, 29.8, 43.7, 29.8, lw=2.4)
+    ax.text(30.4, 22.9, "recover()", ha="center", va="center", fontsize=12, color=MUTED, style="italic")
+    ax.text(51.5, 22.9, "gate + validity", ha="center", va="center", fontsize=12, color=MUTED, style="italic")
+    box(ax, 19.2, 12.0, 41.8, 8.8, f"2′  TRAINED NEURAL MEMORY · tested candidate\nestimate {d['l_mean']:.2f} {u} · no ACCEPT / FLAG decision", fc=BG, ec=PERI, ls="--", size=13.2, lw=2.2)
+    ax.text(40.1, 10.3, "learned_estimate(): same cue, no gate", ha="center", va="center", fontsize=12, color=MUTED, style="italic")
+    ax.plot([65.0, 65.0], [11.0, 38.6], color=AMBER, lw=2.2, ls=(0, (4, 3)), zorder=0.5)
+    box(ax, 62.0, 24.4, 6.0, 3.8, "Enter", fc=BG, ec=AMBER, size=13, bold=True, color=AMBER, lw=2.0, rounding=1.2)
     ax.text(69.0, 38.9, "AFTER ENTER · evaluation only", fontsize=14, fontweight="bold", color=AMBER, va="center")
-    box(ax, 69.0, 26.0, 30.5, 9.4, "4  REVEAL\nthe withheld TS3 measurement\nand the proposal's error", fc=BG, ec=AMBER, ls="--", size=13.2, lw=2.2)
-    ax.text(84.2, 24.5, "LiveSession.reveal()", ha="center", va="center", fontsize=12, color=MUTED, style="italic")
-    box(ax, 69.0, 14.6, 30.5, 8.0, "TESTED COMPARISON ONLY\ntrained-memory estimate, same cue", fc=BG, ec=PERI, ls="--", size=13.2, lw=2.0)
-    ax.text(84.2, 13.0, "learned_estimate(): no gate, not the decision", ha="center", va="center", fontsize=12, color=MUTED, style="italic")
-    box(ax, 0.5, 6.6, 99.0, 4.4, "Both estimates read the same observed cue; only the ridge proposal gets ACCEPT / FLAG", fc=DEEP, ec=SLATE, size=14, color=INK, lw=1.4)
-    box(ax, 0.5, 0.6, 99.0, 4.4, "Then PS4: the same sequence ends in FLAG, and shows a failure on purpose", fc=BG, ec=AMBER, size=14.5, color=INK, lw=1.8)
+    box(ax, 69.0, 24.6, 30.5, 10.4, "4  REVEAL\nthe withheld TS3 measurement", fc=BG, ec=AMBER, ls="--", size=13.2, lw=2.2)
+    ax.text(84.2, 22.9, "LiveSession.reveal()", ha="center", va="center", fontsize=12, color=MUTED, style="italic")
+    box(ax, 69.0, 12.0, 30.5, 8.8, "5  SCORE BOTH\nthe error of each method", fc=BG, ec=AMBER, ls="--", size=13.2, lw=2.2)
+    ax.text(84.2, 10.3, "values appear in the terminal, not here", ha="center", va="center", fontsize=12, color=MUTED, style="italic")
+    box(ax, 0.5, 4.7, 99.0, 3.6, "Neither estimate reads the hidden value; only the ridge proposal gets ACCEPT / FLAG", fc=DEEP, ec=SLATE, size=14, color=INK, lw=1.4)
+    box(ax, 0.3, 0.2, 99.2, 3.6, "Then PS4: the same sequence ends in FLAG, and shows a failure on purpose", fc=BG, ec=AMBER, size=14.5, color=INK, lw=1.8)
     save(fig, "navy_demo.png")
 
 
@@ -424,7 +424,10 @@ def main():
     import live_demo as LD
     sess = LD.LiveSession(*LD.load_bundle())                  # the real saved bundle; the replay below runs the actual recover() path
     protocol({"train": row["n_train"], "val": row["n_val"], "test": row["n_test"]}, LD.replay_rows(sess))
-    demo_sequence({"est": L3["est"].mean, "unit": "°C", "score": L3["res"].score, "tau": L3["res"].threshold})
+    import recovery as _rec
+    from livenums import HELD, MODEL
+    lrn = _rec.learned_estimate(MODEL, _rec.cycle_cue(HELD[405], MODEL.missing_features("TS3")[1]), "TS3")
+    demo_sequence({"est": L3["est"].mean, "unit": "°C", "score": L3["res"].score, "tau": L3["res"].threshold, "l_mean": lrn.mean})
     main_chart()
     readouts()
     choice()

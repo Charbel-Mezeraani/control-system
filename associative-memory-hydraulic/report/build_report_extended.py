@@ -673,17 +673,15 @@ para(f"Code, configuration (hash {R.RES['config_hash']}), the results files and 
      "identical validation cues, that the gate's cues and errors equal the main experiment's, the fairness of the corruption and determinism. Numbers that depend on rounding (the computed pseudo-inverse residual, the condition number) differ in later digits between library versions. "
      "Data: UCI dataset 447, zip SHA-256 24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2.")
 
-doc.add_heading("7. Authors, contributions and use of AI assistance", 1)
+doc.add_heading("7. Authors and contributions", 1)
 if R.CONTRIBUTIONS_COMPLETE:
     for c_ in R.CONTRIBUTIONS:
         bullet(c_)
 else:
     para("[Author names and individual contributions: to be completed by the authors, truthfully, in project_meta.json. Both authors should be able to explain B Aᵀ, B A⁺, why the stored keys are unit length, what the rank condition means, how the missing sensors "
          "were simulated, how the gate threshold is chosen, and why the nearest-signature baseline is competitive.]", italic=True)
-if R.AI_STATEMENT:
+if R.AI_STATEMENT:                                                           # optional: printed only if the authors fill it in
     para(R.AI_STATEMENT)
-else:
-    para("[Statement on the use of AI assistance, according to the course rules: to be completed by the authors in project_meta.json.]", italic=True)
 
 doc.add_heading("References", 1)
 for ref in ["H. Y. Kanaan, Artificial Intelligence Based Control Systems, Part II: Neural Networks, Chapter 2, Single-Layer Networks (course slides, 2021-2022), slides 3-18; Exercise 3 (slides 17-18) and Exercise 1 (slide 15) reproduced. Supplemental: final exam, autumn 2021, Exercice 4.",

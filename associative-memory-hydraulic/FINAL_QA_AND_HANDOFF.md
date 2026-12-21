@@ -1,7 +1,7 @@
 # Final QA and handoff: associative-memory sensor recovery
 
 Branch `review/current-project` at `309b55d`, **nothing committed, pushed or merged**; everything below is in the working tree. Date of this QA: 18 December 2026; **addendum of 19 December 2026** below (report revised as a systems paper, defense guide added).
-The project is **not declared done**: three fields only the authors can fill (contributions, submission date, AI statement), one sign-off against the course PDF, and one manual keyboard rehearsal remain (section 6).
+The project is **not declared done**: two fields only the authors can fill (contributions, submission date; the optional AI-assistance placeholder was removed), one sign-off against the course PDF, and one manual keyboard rehearsal remain (section 6).
 
 ## 0. Addendum, 19 December 2026: report revised, defense guide added
 Requested: both authors must be able to defend the whole system. Done (all local, nothing committed):
@@ -97,7 +97,7 @@ Pre-specified in `PILOT_10S_PLAN.md` before any pilot number existed; run with `
 Context: pooled window RMSE (standardized, window model) ordinary: zero fill 0.993, nearest 0.643, ridge 0.551; accepted 0.501 vs flagged 0.695. The failing criterion is the one the brief warned about (10-sample standard deviations of the 1 Hz sensors are noisy, so more estimated stds are negative). The criterion was not changed after seeing the result; per the plan the pilot stays out of the report and talk. `results/pilot10s_*.csv/json` hold the numbers; the window cache `data/processed/windows10s.npz` is git-ignored.
 
 ## 6. Unresolved items (authors only, or not possible here)
-1. **`project_meta.json`: contributions, submission date, AI-assistance statement are empty.** The report and deck show visible placeholders and the builders print `NOT FINAL`. I did not invent them. For your approval, a **draft** AI statement that you must check against your course rules and edit: *"Claude Code (Anthropic) was used to help write and test the code, the live demonstration, and the build scripts of this report and presentation; the authors [state what you reviewed, ran and rewrote]."* Contribution split: from `QA_AUDIT.md` the suggested roles were Loutchiana: course PDF check, derivation, PS4 interpretation; Charbel: protocol, numerical rank, provenance; confirm or correct them.
+1. **`project_meta.json`: contributions and submission date are empty.** The report shows visible placeholders and the builders print `NOT FINAL`. I did not invent them. The optional AI-assistance placeholder has been removed from the report, the extended report and the backup deck; a statement is printed only if the authors add an `ai_assistance_statement` string. Contribution split: from `QA_AUDIT.md` the suggested roles were Loutchiana: course PDF check, derivation, PS4 interpretation; Charbel: protocol, numerical rank, provenance; confirm or correct them.
 2. **Names** were filled as `Loutchiana Marie` and `Charbel Mezeraani` (from the brief and the git authors). Confirm the exact spelling.
 3. **`course_pdf_exercises_checked` is still null.** The Neural Networks Chapter 2 PDF is **not on this machine** (only the Fuzzy Logic chapters and the list of projects were found), so I could not compare Exercise 3 (slides 17–18) myself. The brief says it was checked independently; please compare the final wording and then set the flag to `true`.
 4. **Manual keyboard rehearsal of `--pause`:** I can only pipe Enter after a delay. Do one real keypress run on the presentation laptop.

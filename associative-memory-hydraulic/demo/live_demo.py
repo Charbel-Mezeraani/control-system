@@ -8,7 +8,7 @@
     python demo/live_demo.py --rebuild                    # rebuild results/live_demo_bundle.npz from data/processed/features.npz
 
 The model is the prepared bundle results/live_demo_bundle.npz (seed 0, ordinary split): scaler and stored patterns from TRAINING cycles, ridge lambda and the gate threshold from
-VALIDATION cycles, plus the TEST cycles' 28 physical-unit features. recover() receives only the cue (the missing features are NaN) and the mask. If data/raw/extracted exists, the cue's
+VALIDATION cycles, plus the TEST cycles' 28 physical-unit features. recover() receives only the cue (the missing features are NaN) and the mask; LiveSession.propose then gives the SAME cue to learned_estimate(), so BEFORE the reveal the screen shows two proposals: the ridge (live, with the ACCEPT / FLAG decision) and the validation-selected trained neural memory (a tested candidate with no decision; an invalid estimate is labelled INVALID, never hidden or clamped). If data/raw/extracted exists, the cue's
 observed features are computed from the raw 60 s samples of the OBSERVED sensors only (the hidden sensor's raw file is not opened); otherwise the saved features are used with the hidden
 ones withheld (--no-raw forces that path). The hidden measured values, saved or raw, are read only inside reveal(), after the proposal has been computed and printed.
 
@@ -95,6 +95,7 @@ class Proposal:
     timing: dict
     source: str = "saved features (hidden features withheld)"     # where the observed features of the cue came from
     raw_dir: Path | None = None                      # set only when the cue was computed from raw samples of the OBSERVED sensors
+    learned: LearnedEstimate | None = None           # TESTED CANDIDATE, computed BEFORE the reveal from the same masked cue as `result`: the validation-selected trained readout (None: one missing sensor only, or the model has none). No decision.
 
 
 @dataclass(frozen=True)
@@ -104,8 +105,8 @@ class Reveal:
     rows: tuple                                      # (method key, estimate in physical units for each missing feature, standardized hidden-feature RMSE)
     condition: dict
     raw_check: float | None = None                   # raw-enabled runs only: max |features recomputed from the hidden sensor's raw samples - saved measured features|, computed AFTER the proposal
-    learned: LearnedEstimate | None = None           # TESTED COMPARISON: the trained observed -> hidden readout on the same cue and mask (None: one sensor missing only, model has none)
-    learned_rmse: float | None = None
+    learned: LearnedEstimate | None = None           # the same object the proposal carried (the candidate's estimate was fixed before the reveal)
+    learned_rmse: float | None = None                # its standardized hidden-feature RMSE, computed only now
 
 
 class LiveSession:
@@ -139,7 +140,8 @@ class LiveSession:
         timing["inference_repeats"] = max(1, repeats)
         self.events.append(("propose", cycle))
         result = recover(self.model, cue, list(names))
-        p = Proposal(cycle, int(self.heldout.ids[cycle]), names, tuple(int(i) for i in h), cue, result, self._unusual(cue), timing, source, used_raw)
+        candidate = learned_estimate(self.model, cue, list(names))            # the SAME cue object recover() just received (hidden features NaN); no truth, saved or raw, is involved
+        p = Proposal(cycle, int(self.heldout.ids[cycle]), names, tuple(int(i) for i in h), cue, result, self._unusual(cue), timing, source, used_raw, candidate)
         self._issued.add(id(p))
         return p
 
@@ -161,7 +163,7 @@ class LiveSession:
         comp = chapter2_comparison(m, p.cue, list(p.sensors))
         rows = tuple((k, m.to_physical(h, comp[k]), float(np.sqrt(np.mean((comp[k] - zt) ** 2)))) for k, _ in METHOD_LABELS)
         rmse = float(np.sqrt(np.mean(((p.result.repaired[h] - truth[h]) / m.std[h]) ** 2))) if p.result.repaired is not None else float("nan")
-        lrn = learned_estimate(m, p.cue, list(p.sensors))                       # from the SAME cue object the ridge saw (hidden features NaN); the truth is used below only to score it
+        lrn = p.learned                                                         # computed in propose() from the cue; the truth is used below only to score it
         lrn_rmse = float(np.sqrt(np.mean(((lrn.repaired[h] - truth[h]) / m.std[h]) ** 2))) if lrn is not None else None
         return Reveal(truth, rmse, rows, self.heldout.condition(p.cycle), raw_check, lrn, lrn_rmse)
 
@@ -208,6 +210,14 @@ def _timeit(fn, repeats: int) -> tuple[float, float]:
 
 
 # -------------------------------------------------------------------------------------------------- text
+def candidate_validity(L_: LearnedEstimate | None) -> str:
+    """The trained candidate has no ACCEPT / FLAG, but an invalid estimate is still labelled invalid: shown as computed, never hidden and never clamped."""
+    if L_ is None:
+        return "not available"
+    bad = [t for ok, t in ((L_.finite, "non-finite estimate"), (L_.std_nonnegative, "negative standard deviation")) if not ok]
+    return "INVALID: " + " and ".join(bad) + " (shown as computed, not clamped)" if bad else "valid: finite, standard deviation >= 0"
+
+
 def render_proposal(p: Proposal, model: RecoveryModel) -> str:
     r = p.result
     L = []
@@ -221,7 +231,8 @@ def render_proposal(p: Proposal, model: RecoveryModel) -> str:
     for name, v, unit, z in p.unusual:
         a(f"      {name:10s} {v:12.4f} {unit:5s}  ({z:+.2f} training standard deviations)")
     a("")
-    a("2. PROPOSAL (computed from the observed readings only; nothing hidden has been shown yet)")
+    a("2. PROPOSALS (both computed from the SAME observed cue; nothing hidden has been shown yet)")
+    a("   RIDGE - the live proposal (this one carries the ACCEPT / FLAG decision):")
     if r.estimates:
         for e in r.estimates:
             a(f"   {e.sensor}: estimated 60 s mean {e.mean:.4f} {e.unit}, standard deviation {e.std:.4f} {e.unit}")
@@ -229,6 +240,13 @@ def render_proposal(p: Proposal, model: RecoveryModel) -> str:
         a("   no usable estimate")
     a(f"   gate score {'n/a' if r.score is None else format(r.score, '.3f')}   threshold (validation) {r.threshold:.3f}   -> {r.status}")
     a(f"   {r.status_text}")
+    a("   TRAINED NEURAL MEMORY - a tested candidate with NO ACCEPT / FLAG decision (no gate, no validity policy of its own; the decision above is the ridge's):")
+    L_ = p.learned
+    if L_ is None:
+        a("      not available here (the trained readouts exist for one missing sensor only, or this model carries none)")
+    else:
+        a(f"      {L_.sensor}: estimated 60 s mean {L_.mean:.4f} {L_.unit}, standard deviation {L_.std:.4f} {L_.unit}   [{candidate_validity(L_)}]")
+        a(f"      Chapter 2 error-correction rule, weights learned from the stored TRAIN patterns, learning rate {L_.eta:g} and stopping epoch {L_.epochs} chosen on validation cycles (identity {L_.learned_id}); not refitted here.")
     t = p.timing
     a(f"   cue source: {p.source}")
     if p.raw_dir is not None:
@@ -254,9 +272,16 @@ def render_reveal(p: Proposal, rv: Reveal, model: RecoveryModel) -> str:
         est = next((e for e in r.estimates if e.sensor == s), None)
         line = f"   {s}: measured mean {rv.truth[im]:.4f} {unit}, std {rv.truth[isd]:.4f} {unit}"
         if est is not None:
-            line += f"   | estimate mean {est.mean:.4f} (error {est.mean - rv.truth[im]:+.4f}), std {est.std:.4f} (error {est.std - rv.truth[isd]:+.4f})"
+            line += f"   | ridge estimate mean {est.mean:.4f} (error {est.mean - rv.truth[im]:+.4f}), std {est.std:.4f} (error {est.std - rv.truth[isd]:+.4f})"
         a(line)
-    a(f"   hidden-feature RMSE of the proposal, standardized units: {rv.rmse_ridge:.3f}   (the project's 'bad case' line is 1.0)   decision was {r.status}")
+    a(f"   ridge (live proposal): hidden-feature RMSE, standardized units: {rv.rmse_ridge:.3f}   (the project's 'bad case' line is 1.0)   decision was {r.status}")
+    L_ = rv.learned
+    if L_ is None:
+        a("   trained neural memory (tested candidate): not available here")
+    else:
+        im, isd = model.names.index(f"{L_.sensor}_mean"), model.names.index(f"{L_.sensor}_std")
+        a(f"   {L_.sensor} trained neural memory (tested candidate, no decision): estimate mean {L_.mean:.4f} (error {L_.mean - rv.truth[im]:+.4f}), std {L_.std:.4f} (error {L_.std - rv.truth[isd]:+.4f})   "
+          f"hidden-feature RMSE {rv.learned_rmse:.3f}   [{candidate_validity(L_)}]")
     if rv.raw_check is not None:
         a(f"   the hidden sensor's raw samples were opened only now; " + (f"their mean and std agree with the saved measured values to {rv.raw_check:.1e}" if np.isfinite(rv.raw_check) else "they could not be read, so the saved measured values are shown without that cross-check"))
     a(f"   condition label of this cycle (never used by the recovery): {rv.condition}")
@@ -266,17 +291,13 @@ def render_reveal(p: Proposal, rv: Reveal, model: RecoveryModel) -> str:
         _, est, rmse = next(row for row in rv.rows if row[0] == key)
         a(f"   {label:38s} estimate ({', '.join(f'{model.names[i]} {v:.3f}' for i, v in zip(h, est))})   hidden-feature RMSE {rmse:.2f}")
     a("")
-    a("5. TESTED COMPARISON, not the live decision: the trained observed -> hidden memory on the SAME cue and mask")
-    L_ = rv.learned
+    a("5. TESTED COMPARISON, not the live decision: the trained observed -> hidden memory (its estimate was fixed in section 2, from the same cue and mask; the reveal only scores it)")
     if L_ is None:
         a("   not available here (the trained readouts exist for one missing sensor only, or this model carries none)")
     else:
-        im, isd = model.names.index(f"{L_.sensor}_mean"), model.names.index(f"{L_.sensor}_std")
-        a(f"   {L_.sensor}: estimate mean {L_.mean:.4f} {L_.unit} (error {L_.mean - rv.truth[im]:+.4f}), std {L_.std:.4f} {L_.unit} (error {L_.std - rv.truth[isd]:+.4f})   hidden-feature RMSE {rv.learned_rmse:.3f}"
-          f"   [the ridge proposal above: {rv.rmse_ridge:.3f}]")
-        a(f"   Chapter 2 error-correction rule: a 2 x 26 readout W learned from the stored TRAIN patterns (observed -> hidden rows), learning rate {L_.eta:g}, stopping epoch {L_.epochs} chosen on validation cycles,")
-        a(f"   stored in the model (identity {L_.learned_id}), not refitted here. It has no gate and no validity policy: the {r.status} above is the ridge's decision. If it were used, its estimate would be")
-        a(f"   finite: {L_.finite}; standard deviation non-negative: {L_.std_nonnegative} (reported as computed, never clamped). Exploratory: the test cohorts of the five-seed comparison were reused.")
+        a(f"   hidden-feature RMSE: trained neural memory {rv.learned_rmse:.3f} against ridge {rv.rmse_ridge:.3f} on this one case. A 2 x 26 readout W learned from the stored TRAIN patterns (observed -> hidden rows) with the Chapter 2")
+        a(f"   error-correction rule, learning rate {L_.eta:g}, stopping epoch {L_.epochs} chosen on validation cycles, stored in the model (identity {L_.learned_id}), not refitted here. It has no gate and no validity policy: the {r.status} above is the")
+        a(f"   ridge's decision. Validity of its estimate: {candidate_validity(L_)}. Exploratory: the test cohorts of the five-seed comparison were reused; one case proves nothing.")
     a("")
     a("6. What this does and does not show")
     a("   One illustrative held-out case, not evidence. An ACCEPT means only 'the observed readings resemble a stored pattern' and the estimate passed the validity checks of the decision policy shown above")

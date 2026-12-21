@@ -1,5 +1,5 @@
 {
-  "_instructions": "Fill every null below with the TRUE facts, then run `python -I report/build_report.py` and `python -I slides/build_slides.py`. Both builders, the document properties and the README read this file. Do not invent anything: a contribution must describe what that person actually did, and the AI statement must follow the course rules. Until a field is filled the builders print NOT FINAL and keep a visible placeholder.",
+  "_instructions": "Fill every null below with the TRUE facts, then run `python report/build_report.py` and `python slides/build_slides.py`. Both builders, the document properties and the README read this file. Do not invent anything: a contribution must describe what that person actually did. Until a field is filled the builders print NOT FINAL and keep a visible placeholder. An AI-assistance statement is optional and has no placeholder: add the key \"ai_assistance_statement\" with a string only if the course rules ask for one.",
   "course": "AI Based Control Systems, Part II: Neural Networks (Professor Kanaan)",
   "authors": [
     {
@@ -12,7 +12,6 @@
     }
   ],
   "submission_date": null,
-  "ai_assistance_statement": null,
   "course_pdf_exercises_checked": null,
   "_course_pdf_exercises_checked": "Set to true only after you have compared the Chapter 2 Exercise 3 inputs and printed solution (slides 17-18), and the course citation, directly with the original PDF 'FL & ANN - Master AI 2021-2022 - Neural Networks - Chapter 2.pdf'."
 }

@@ -3,7 +3,7 @@
 The timed submission talk is slides/build_slides.py (12 main slides plus a short backup); this extended deck keeps the detail that does not fit in 15 minutes.
 
 Numbers come from results/ (see report/resultdata.py). The builder checks that no text box is estimated to overflow and that every picture stays inside the slide.
-Names, date and the AI statement come from project_meta.json and are never invented."""
+Names and date come from project_meta.json and are never invented."""
 import datetime as dt
 import math
 import sys

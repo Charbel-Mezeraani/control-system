@@ -151,17 +151,18 @@ def test_slide_8_reports_the_eight_cycle_replay_as_a_demo_trace_and_keeps_the_sp
     assert pics and max(sh.height for sh in pics) / 914400 > 4.0                           # the workflow and replay picture dominates; the split is only a strip inside it
 
 
-def test_slide_9_does_not_show_the_withheld_truth_and_has_the_commands_in_the_notes():
+def test_slide_9_shows_both_proposals_before_enter_and_nothing_the_reveal_prints():
     import inspect
     import sys
     s = _slides()[8]
     body, notes = _body(s), _notes(9)
-    assert "39.23" not in body and "−0.22" not in body and "38.79" not in body             # nothing the reveal shows is on the slide
+    assert "39.23" not in body and "−0.22" not in body and "−0.44" not in body                 # neither the measured value nor either error is on the slide
     sys.path.insert(0, str(ROOT / "slides"))
     import navy_figures
-    src = inspect.getsource(navy_figures.demo_sequence)
-    assert "truth" not in src.replace("withheld", "") .split('"""', 2)[2] and "l_mean" not in src and "l_err" not in src
-    for needle in ("--pause", "--replay --save", "BEFORE ENTER", "AFTER ENTER", "TESTED COMPARISON"):
+    src = inspect.getsource(navy_figures.demo_sequence).split('"""', 2)[2]
+    assert "truth" not in src and "l_err" not in src and "d['err']" not in src                 # the figure function cannot draw them: it is never given them
+    assert "l_mean" in src and "TRAINED NEURAL MEMORY" in src and "no ACCEPT / FLAG decision" in src and "RIDGE" in src
+    for needle in ("--pause", "--replay --save", "BEFORE ENTER", "AFTER ENTER", "TWO proposals", "NO ACCEPT / FLAG decision", "INVALID", "SAME masked cue", "hidden sensor's saved value or its raw file"):
         assert needle in notes, needle
 
 

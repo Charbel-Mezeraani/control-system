@@ -21,12 +21,16 @@ CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
-def feats(tmp_path_factory):
+def rawdir(tmp_path_factory):
     raw = tmp_path_factory.mktemp("raw_learned")
     data.make_synthetic_raw(raw, cycles=300, samples=15, seed=6)
-    out = raw / "features.npz"
-    data.extract_features(raw, out)
-    return data.load_features(out)
+    data.extract_features(raw, raw / "features.npz")
+    return raw
+
+
+@pytest.fixture(scope="module")
+def feats(rawdir):
+    return data.load_features(rawdir / "features.npz")
 
 
 @pytest.fixture(scope="module")
@@ -139,19 +143,109 @@ def _session(model, feats, S):
     return ld.LiveSession(model, {"X": feats["X"][te], "ids": te, "profile": feats["profile"][te]})
 
 
-def test_the_demo_shows_the_trained_comparison_only_after_the_reveal_and_computes_it_from_the_cue(model, feats, S):
+def _store(feats, S):
+    te = S.idx["test"]
+    return {"X": np.array(feats["X"][te], float), "ids": te, "profile": feats["profile"][te]}
+
+
+def test_the_demo_proposes_both_estimates_before_the_reveal_from_the_same_masked_cue(model, feats, S):
     s = _session(model, feats, S)
     p = s.propose(3, ["TS3"], raw_dir=None, repeats=2)
+    assert [e[0] for e in s.events if e[0] != "cue"] == ["propose"]                # no truth read while both estimates exist
+    direct = rec.learned_estimate(model, p.cue, ["TS3"])                            # the very cue recover() received: hidden features NaN
+    assert p.learned is not None and (p.learned.mean, p.learned.std) == (direct.mean, direct.std)
+    assert np.isnan(p.cue[list(p.missing_features)]).all()
     before = ld.render_proposal(p, s.model)
-    assert [e[0] for e in s.events if e[0] != "cue"] == ["propose"]                # no truth read while the proposal exists
+    assert "RIDGE - the live proposal" in before and f"-> {p.result.status}" in before
+    assert "TRAINED NEURAL MEMORY" in before and "NO ACCEPT / FLAG decision" in before and f"{p.learned.mean:.4f}" in before and model.learned_id in before
+    assert "REVEAL" not in before and "error" not in before.split("TRAINED NEURAL MEMORY")[1].split("[Enter]")[0].lower().replace("error-correction", "")
+    truth = s.heldout._X[3][list(p.missing_features)]
+    assert not any(f"{v:.4f}" in before for v in truth)
     rv = s.reveal(p)
     assert [e[0] for e in s.events if e[0] != "cue"] == ["propose", "reveal", "truth"]
-    direct = rec.learned_estimate(model, p.cue, ["TS3"])                            # the NaN cue the ridge saw: identical result without any truth
-    assert (rv.learned.mean, rv.learned.std) == (direct.mean, direct.std) and rv.learned_rmse is not None
-    assert f"{direct.mean:.4f}" not in before and "TESTED COMPARISON" not in before
+    assert rv.learned is p.learned and np.isfinite(rv.learned_rmse)                   # the reveal scores the estimate that was already on screen; it does not recompute it
     after = ld.render_reveal(p, rv, s.model)
-    assert "TESTED COMPARISON, not the live decision" in after and model.learned_id in after and f"decision was {p.result.status}" in after
-    assert p.result.status in after.split("TESTED COMPARISON")[1]                  # it says whose decision the status is
+    h = list(p.missing_features)
+    im = model.names.index("TS3_mean")
+    assert f"(error {p.result.estimates[0].mean - rv.truth[im]:+.4f})" in after and f"(error {p.learned.mean - rv.truth[im]:+.4f})" in after     # each method's error after Enter
+    assert f"hidden-feature RMSE {rv.learned_rmse:.3f}" in after and f"{rv.rmse_ridge:.3f}" in after and "TESTED COMPARISON, not the live decision" in after
+
+
+def test_changing_the_hidden_value_cannot_change_either_estimate_shown_before_enter(model, feats, S):
+    store = _store(feats, S)
+    base = ld.LiveSession(model, store).propose(3, ["TS3"], raw_dir=None, repeats=1)
+    h = list(base.missing_features)
+    for filler in (1e9, -7.5, np.inf, np.nan):
+        other = {**store, "X": store["X"].copy()}
+        other["X"][3, h] = filler                                                     # anything at all in the saved truth of that cycle
+        p = ld.LiveSession(model, other).propose(3, ["TS3"], raw_dir=None, repeats=1)
+        assert np.array_equal(p.cue, base.cue, equal_nan=True)
+        assert (p.result.status, p.result.score, p.result.reasons) == (base.result.status, base.result.score, base.result.reasons)
+        assert np.array_equal(p.result.repaired, base.result.repaired) and p.result.estimates == base.result.estimates
+        assert (p.learned.mean, p.learned.std) == (base.learned.mean, base.learned.std) and np.array_equal(p.learned.repaired, base.learned.repaired)
+        assert ld.render_proposal(p, model).replace(f"{p.timing['inference_median_ms']:.3f}", "T").replace(f"{p.timing['inference_first_ms']:.3f}", "T") == \
+            ld.render_proposal(base, model).replace(f"{base.timing['inference_median_ms']:.3f}", "T").replace(f"{base.timing['inference_first_ms']:.3f}", "T")
+
+
+def test_no_hidden_file_is_opened_before_enter_and_a_corrupted_hidden_file_changes_neither_estimate(model, feats, S, rawdir, tmp_path, monkeypatch):
+    import builtins
+    import shutil
+    opened = []
+    real_open = builtins.open
+
+    def spy(file, *a, **k):
+        try:
+            f = Path(file).resolve()
+            if f.suffix == ".txt" and f.parent in (rawdir.resolve(), (tmp_path / "poisoned").resolve()):
+                opened.append(f.stem)
+        except (TypeError, OSError):
+            pass
+        return real_open(file, *a, **k)
+    clean = ld.LiveSession(model, _store(feats, S)).propose(5, ["TS3"], raw_dir=rawdir, repeats=1)
+    shutil.copytree(rawdir, tmp_path / "poisoned")
+    (tmp_path / "poisoned" / "TS3.txt").write_text("this is not data\n" * 600, encoding="utf-8")
+    monkeypatch.setattr(builtins, "open", spy)
+    sess = ld.LiveSession(model, _store(feats, S))
+    p = sess.propose(5, ["TS3"], raw_dir=tmp_path / "poisoned", repeats=1)            # would raise if the hidden file were parsed
+    assert "TS3" not in opened and sorted(opened) == sorted(x for x in model.sensors if x != "TS3")      # exactly the observed sensors, nothing else
+    assert p.learned is not None and ("truth", 5) not in sess.events and ("reveal", 5) not in sess.events
+    assert (p.learned.mean, p.learned.std) == (clean.learned.mean, clean.learned.std) and p.result.estimates == clean.result.estimates and p.result.status == clean.result.status
+    n = len(opened)
+    sess.reveal(p)
+    assert opened[n:] == ["TS3"]                                                       # the hidden file is first opened by the reveal, after Enter
+
+
+def test_the_ridge_decision_is_unchanged_by_the_trained_candidate_in_the_demo(model, feats, S):
+    plain = rec.RecoveryModel.from_setup(S)
+    for cyc, sensors in ((3, ["TS3"]), (7, ["PS4"]), (11, ["FS1"]), (13, ["FS1", "TS2"])):
+        a = ld.LiveSession(model, _store(feats, S)).propose(cyc, sensors, raw_dir=None, repeats=1)
+        b = ld.LiveSession(plain, _store(feats, S)).propose(cyc, sensors, raw_dir=None, repeats=1)
+        direct = rec.recover(model, a.cue, sensors)
+        for x in (b.result, direct):
+            assert (a.result.status, a.result.reasons, a.result.score, a.result.threshold, a.result.policy, a.result.model_id) == (x.status, x.reasons, x.score, x.threshold, x.policy, x.model_id)
+            assert a.result.estimates == x.estimates and np.array_equal(a.result.repaired, x.repaired)
+        assert b.learned is None and (a.learned is None) == (len(sensors) != 1)
+        text = ld.render_proposal(a, model)
+        assert f"-> {a.result.status}" in text and a.result.status_text in text
+    two = ld.LiveSession(model, _store(feats, S)).propose(13, ["FS1", "TS2"], raw_dir=None, repeats=1)
+    assert "not available here" in ld.render_proposal(two, model)                    # two missing sensors: said plainly, not hidden
+
+
+def test_an_invalid_trained_estimate_is_labelled_invalid_before_and_after_enter_not_hidden_or_clamped(model, feats, S):
+    bad = copy.deepcopy(model)
+    j = bad.sensors.index("TS3")
+    bad.learned["W"][j][1, :] = -1e6
+    s = ld.LiveSession(bad, _store(feats, S))
+    p = s.propose(3, ["TS3"], raw_dir=None, repeats=1)
+    assert p.learned.std < 0 and not p.learned.std_nonnegative
+    before = ld.render_proposal(p, bad)
+    assert "INVALID: negative standard deviation (shown as computed, not clamped)" in before and f"{p.learned.std:.4f}" in before
+    assert p.result.status == ld.LiveSession(model, _store(feats, S)).propose(3, ["TS3"], raw_dir=None, repeats=1).result.status      # the ridge decision does not look at it
+    after = ld.render_reveal(p, s.reveal(p), bad)
+    assert "INVALID: negative standard deviation" in after
+    bad.learned["W"][j][0, 0] = np.inf
+    p2 = ld.LiveSession(bad, _store(feats, S)).propose(3, ["TS3"], raw_dir=None, repeats=1)
+    assert not p2.learned.finite and "INVALID: non-finite estimate" in ld.render_proposal(p2, bad)
 
 
 def test_the_replay_uses_the_actual_recover_path_and_says_what_it_is(model, feats, S):
@@ -176,3 +270,15 @@ def test_the_saved_real_bundle_carries_the_validation_selected_readouts_and_the_
     sel = __import__("pandas").read_csv(ROOT / "results" / "masked_learning_selection.csv")
     row = sel[(sel.seed == 0) & (sel.split == "random")].iloc[0]
     assert (row.eta, row.epochs) == (m.learned["eta"], m.learned["epochs"])         # the same choice as the saved five-seed experiment
+
+
+def test_the_eight_cycle_replay_and_the_saved_ridge_decisions_are_unchanged_by_the_candidate_in_the_proposal():
+    model_, store = ld.load_bundle()
+    text = ld.replay(ld.LiveSession(model_, store), out=lambda *_: None)
+    assert text.strip() == (ROOT / "results" / "live_demo_replay.txt").read_text(encoding="utf-8").strip()      # same decisions, proposals and errors as the saved replay
+    rows = ld.replay_rows(ld.LiveSession(model_, store))
+    assert [r["status"] for r in rows] == ["FLAG"] + ["ACCEPT"] * 7
+    for name, want in (("typical_accepted", "ACCEPT"), ("ps4_failure", "FLAG")):
+        cyc, sensors = ld.PRESETS[name]
+        p = ld.LiveSession(model_, store).propose(cyc, sensors, raw_dir=None, repeats=1)
+        assert p.result.status == want and p.learned is not None and p.learned.learned_id == model_.learned_id

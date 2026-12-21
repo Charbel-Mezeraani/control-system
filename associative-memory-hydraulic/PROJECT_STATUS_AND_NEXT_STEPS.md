@@ -14,7 +14,7 @@ A local pass fixed the "must finish" items below and reran everything on the rea
 | Numerical residual and 2,000-epoch convergence | **Done, with a correction to this document's own explanation** (see "New finding"). |
 | "Frozen before testing" / "test used once" | **Done.** Replaced by "fixed, documented protocol, not a pre-registration" in `config.json`, report, slides, README. |
 | Reproduce, test, regenerate, check numbers | **Done locally.** 43 tests pass; two full `run_all.py` runs give byte-identical `summary.csv`, `paired.csv`, `raw_records.csv` and `svd_cutoff.csv` (`results.json` differs only by its timing field); DOCX/PPTX rebuilt, rendered and scanned for stale phrases; all 12 main-table entries match `summary.csv`. The previous run used NumPy 2.3.5; headline errors agree within 0.1%. |
-| Placeholders (names, contributions, AI statement, date) | **Not done on purpose.** Only the authors can fill these truthfully. Builders print "NOT FINAL" until they are replaced. |
+| Placeholders (contributions, date; the optional AI statement has none) | **Not done on purpose.** Only the authors can fill these truthfully. Builders print "NOT FINAL" until they are replaced. |
 
 ### New finding that changes two statements above
 
@@ -119,7 +119,7 @@ One source tree, regenerated in the pinned environment of `requirements-tested.t
 | Learning rate, "exact only", QR wording | **Fixed.** `error_correction_memory` refuses eta‖a‖² ≥ 2; correlation-memory and pseudo-inverse conditions qualified; QR helper documented. |
 | Grouped, PS4, best-method claims | **Fixed.** Grouped claims use means, per-seed counts and the paired spread (plain pinv beats nearest in 1/5 and 0/5 seeds); PS4 count labelled seed 0 only; pump-state explanation is a hypothesis; whole-vector claims replaced by the measured comparisons (0.000 for copying the clean cue; 0.367/0.369/0.373 with two hidden; 0.518 vs 0.519 at sigma 1). |
 | Figures | **Fixed.** Axes contain every curve, signed Gram scale, honest legends, descriptive-scope labels, repeating table headers, larger figures on slides. |
-| Authorship, references | **Open on purpose** for names, date, contributions, AI statement (`project_meta.json`). Reference corrected: three authors for the I2MTC measurement paper, Helwig and Schütze for the SENSOR 2015 sensor-fault paper. |
+| Authorship, references | **Open on purpose** for names, date, contributions (`project_meta.json`; the AI statement is optional and has no placeholder). Reference corrected: three authors for the I2MTC measurement paper, Helwig and Schütze for the SENSOR 2015 sensor-fault paper. |
 | Reproducibility | **Done.** `requirements-tested.txt`, `mkdir -p data/raw` in the README, the untracked generated assets are listed (not committed), cohort-reuse wording corrected in `config.json`, report and README. `python -I` needs the packages in the active environment, not the user site. |
 | Added: accept/flag gate | Accepted error below flagged and random-subset error in every seed, both splits, 1 and 2 hidden sensors, four estimators; weak per-case ranking; PS4 almost no separation; PS4 failure case flagged. Report 3.10, slides 18-19. |
 | Added: nine real training cycles | Rank 9 and condition number 22 to 46, recovery and gate essentially unchanged (ridge slightly worse). Report 3.11, slide 20. |
