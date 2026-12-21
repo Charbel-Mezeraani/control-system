@@ -117,3 +117,72 @@ def test_the_deck_keeps_the_honest_supervisory_scope():
     sl = _slides()
     assert "not an implemented controller" in _body(sl[10])
     assert "we did not build it" in sl[2].notes_slide.notes_text_frame.text and "Not built" in _body(sl[10])
+
+
+# ---- the slide-content pass that follows the trained-readout implementation (slides 4, 5, 6, 8, 9, 10, 11)
+def _notes(i):
+    return _slides()[i - 1].notes_slide.notes_text_frame.text
+
+
+def test_slide_5_no_longer_says_b_equals_a_for_the_whole_project():
+    s = _slides()[4]
+    body = _body(s)
+    assert "In our project B = A" not in body and "(in our project B = A)" not in body
+    assert "Our three full-pattern baselines use B = A" in body and "B ≠ A" in body and "(1, 0.6)" in body   # the hand example stays
+    assert "Also trained on AO → AH, not B = A (slide 6)" in body                          # subscripts flatten: A_O -> A_H is the masked readout, not B = A
+    assert "NOT B = A" in _notes(5) and "A_O -> A_H" in _notes(5)
+
+
+def test_slide_6_states_the_precise_result_and_does_not_call_the_two_readouts_identical():
+    body, notes = _body(_slides()[5]), _notes(6)
+    assert "learned the stored associations and was close on held-out cues; ridge remained live" in body
+    assert "not more accurate" not in body and "Same relation" not in body
+    assert "NOT numerically identical to the ridge" in notes and "z_O" in notes and "no gate" in notes
+
+
+def test_slide_8_reports_the_eight_cycle_replay_as_a_demo_trace_and_keeps_the_split_secondary():
+    s = _slides()[7]
+    body, notes = _body(s), _notes(8)
+    assert "not a live plant or a controller" in body and "Closed-loop control was not tested" in body
+    assert "7 ACCEPT and 1 FLAG" in notes and "NOT an acceptance-rate estimate" in notes and "the real recover() path" in notes
+    assert "real recover()" in body                                                         # the subtitle names the replay
+    assert "python demo/live_demo.py --replay --save" in notes
+    pics = [sh for sh in s.shapes if sh.shape_type == 13]
+    assert pics and max(sh.height for sh in pics) / 914400 > 4.0                           # the workflow and replay picture dominates; the split is only a strip inside it
+
+
+def test_slide_9_does_not_show_the_withheld_truth_and_has_the_commands_in_the_notes():
+    import inspect
+    import sys
+    s = _slides()[8]
+    body, notes = _body(s), _notes(9)
+    assert "39.23" not in body and "−0.22" not in body and "38.79" not in body             # nothing the reveal shows is on the slide
+    sys.path.insert(0, str(ROOT / "slides"))
+    import navy_figures
+    src = inspect.getsource(navy_figures.demo_sequence)
+    assert "truth" not in src.replace("withheld", "") .split('"""', 2)[2] and "l_mean" not in src and "l_err" not in src
+    for needle in ("--pause", "--replay --save", "BEFORE ENTER", "AFTER ENTER", "TESTED COMPARISON"):
+        assert needle in notes, needle
+
+
+def test_slide_10_has_one_compact_comparison_and_no_cherry_picked_ps4_claim():
+    body, notes = _body(_slides()[9]), _notes(10)
+    assert body.index("PS4: a FLAG, on purpose") < body.index("The limit of the gate") < body.index("The gaps are small")   # the PS4 FLAG comes first
+    assert "test cohorts were reused" in body and "exploratory" in body and "we claim no win" in body and "0.76 vs 0.74" in body
+    assert "not a guarantee of accuracy" in body
+    for needle in ("ridge 0.461, trained readout 0.465", "ridge 0.467, trained readout 0.474"):
+        assert needle in notes, needle
+
+
+def test_slide_11_says_the_ridge_remained_the_selected_live_estimator():
+    body = _body(_slides()[10])
+    assert "We trained and tested a masked neural-memory readout; ridge remained the selected live estimator" in body
+    assert "best of six" not in body and "best of the six" not in body and "Not built" in body and "closed-loop" in body
+
+
+def test_slide_4_is_one_picture_and_the_notes_name_the_four_stored_items_and_the_comparison_branch():
+    s = _slides()[3]
+    assert sum(1 for sh in s.shapes if sh.shape_type == 13) == 1
+    n = _notes(4)
+    for needle in ("nine stored patterns", "ridge and decision settings", "trained readout weights", "scaler", "no decision gate", "SAME cue", "hidden measurement never enters"):
+        assert needle in n, needle

@@ -304,14 +304,9 @@ def run_case(session: LiveSession, name: str, cycle: int, sensors, pause: bool, 
 REPLAY_CYCLES = tuple(range(0, 400, 50))          # fixed BEFORE running: every 50th held-out cycle; the sensor of the i-th case is model.sensors[(5 i) mod 14]
 
 
-def replay(session: LiveSession, out=print, cycles=REPLAY_CYCLES) -> str:
-    """A short OFFLINE REPLAY of held-out 60-second cycles through the actual recover() path (the same propose -> decide -> reveal functions as the demo): the proposed value, ACCEPT or FLAG,
-    the reason, and the error that is revealed afterwards. Cycles and sensors are fixed in advance, not chosen by their outcomes. This is not real-time and not closed-loop control."""
-    m = session.model
-    L = ["OFFLINE REPLAY of held-out 60 s cycles with SIMULATED outages (the actual recover() path; the measured value is revealed after each decision)",
-         f"model {m.model_id}   decision policy {DEFAULT_POLICY}   cycles {', '.join(str(c) for c in cycles[:3])}, ... (every 50th in the saved replay); sensor of case i = sensors[(5 i) mod 14] (fixed in advance)",
-         "=" * 116,
-         f"{'cycle':>5} {'sensor':6} {'proposed mean':>16} {'decision':8} {'reason':36} {'revealed error (RMSE, std units)':>34}"]
+def replay_rows(session: LiveSession, cycles=REPLAY_CYCLES) -> list[dict]:
+    """The structured rows of the offline replay (the one place that runs propose -> decide -> reveal for it): the slide figure and the printed table both read these, so nothing is computed twice."""
+    m, rows = session.model, []
     for i, cycle in enumerate(cycles):
         sensor = m.sensors[(5 * i) % len(m.sensors)]
         p = session.propose(cycle, [sensor], None, repeats=1)
@@ -322,10 +317,24 @@ def replay(session: LiveSession, out=print, cycles=REPLAY_CYCLES) -> str:
         for t in r.reasons:
             reasons.append("unfamiliar cue (gate)" if "gate score" in t else "assumed pressure floor" if "assumed-implausible" in t else "negative std" if "negative" in t else t[:30])
         reason = "gate and validity checks passed" if r.status == "ACCEPT" else ", ".join(reasons)
-        tested = f"   (tested trained memory {rv.learned_rmse:.2f})" if rv.learned_rmse is not None else ""
-        L.append(f"{cycle:5d} {sensor:6} {'-' if e is None else format(e.mean, '.3f') + ' ' + e.unit:>16} {r.status:8} {reason:36} {rv.rmse_ridge:>12.2f}{tested}")
+        rows.append({"cycle": cycle, "sensor": sensor, "estimate": e, "status": r.status, "reason": reason, "rmse": rv.rmse_ridge, "learned_rmse": rv.learned_rmse})
+    return rows
+
+
+def replay(session: LiveSession, out=print, cycles=REPLAY_CYCLES) -> str:
+    """A short OFFLINE REPLAY of held-out 60-second cycles through the actual recover() path (the same propose -> decide -> reveal functions as the demo): the proposed value, ACCEPT or FLAG,
+    the reason, and the error that is revealed afterwards. Cycles and sensors are fixed in advance, not chosen by their outcomes. This is not real-time and not closed-loop control."""
+    m = session.model
+    L = ["OFFLINE REPLAY of held-out 60 s cycles with SIMULATED outages (the actual recover() path; the measured value is revealed after each decision)",
+         f"model {m.model_id}   decision policy {DEFAULT_POLICY}   cycles {', '.join(str(c) for c in cycles[:3])}, ... (every 50th in the saved replay); sensor of case i = sensors[(5 i) mod 14] (fixed in advance)",
+         "=" * 116,
+         f"{'cycle':>5} {'sensor':6} {'proposed mean':>16} {'decision':8} {'reason':36} {'revealed error (RMSE, std units)':>34}"]
+    for w in replay_rows(session, cycles):
+        e = w["estimate"]
+        tested = f"   (tested trained memory {w['learned_rmse']:.2f})" if w["learned_rmse"] is not None else ""
+        L.append(f"{w['cycle']:5d} {w['sensor']:6} {'-' if e is None else format(e.mean, '.3f') + ' ' + e.unit:>16} {w['status']:8} {w['reason']:36} {w['rmse']:>12.2f}{tested}")
     L.append("")
-    L.append("This is an offline replay of measured 60-second cycles with simulated outages. It is not real-time, not closed-loop control and not evidence of accuracy: a few cases. The decision and the error")
+    L.append(f"This is an offline replay of measured 60-second cycles with simulated outages. It is not real-time, not closed-loop control and not evidence of accuracy: {'eight' if len(cycles) == 8 else len(cycles)} cases. The decision and the error")
     L.append("columns are the ridge's; the trained memory is shown only as a tested comparison.")
     text_ = "\n".join(L)
     out(text_)
