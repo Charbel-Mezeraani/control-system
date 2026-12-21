@@ -26,7 +26,7 @@ from docx.shared import Inches, Pt, RGBColor  # noqa: E402
 import resultdata as R  # noqa: E402
 from claims import *  # noqa: E402,F401,F403  (all numbers and claim checks)
 from claims import G, GP, e3, ps4g, sens, smax, noise, noise0, m1, m2, p_pn1, p_rn1, p_rp1, p_ep1, rank8_k1, FR, KD, pct  # noqa: E402,F401
-from recovery import RecoveryModel, cycle_cue, recover  # noqa: E402
+from recovery import RecoveryModel, cycle_cue, learned_estimate, recover  # noqa: E402
 
 ROOT = R.ROOT
 FIG = ROOT / "results" / "figures"
@@ -36,6 +36,36 @@ COLW = 3.5                                              # inches: one column of 
 
 from livenums import *  # noqa: E402,F401,F403  (AUD, aud, LAT_INF, LAT_PREP, MODEL, HELD, LIVE, PS4)
 from livenums import AUD, aud, LAT_INF, LAT_PREP, LIVE, PS4, MODEL, HELD  # noqa: E402
+
+import pandas as pd  # noqa: E402
+
+# exploratory comparison of the learned masked readout with the ridge (src/masked_learning_experiment.py): one-sensor masks, no noise, five seeds, same cues for every method
+_MR = pd.read_csv(ROOT / "results" / "masked_learning_runs.csv")
+_MG = pd.read_csv(ROOT / "results" / "masked_learning_gate.csv")
+_MC = pd.read_csv(ROOT / "results" / "masked_learning_curve.csv")
+_MS = pd.read_csv(ROOT / "results" / "masked_learning_selection.csv")
+ML = {}
+for _sp in ("random", "grouped"):
+    _w = _MR[(_MR.split == _sp) & (_MR.sigma == 0.0)].pivot(index="seed", columns="method", values="masked_rmse")
+    _d = _w.lms_selected - _w.masked_ridge
+    _g = _MG[_MG.split == _sp].groupby("method")
+    ML[_sp] = {"rmse": {m_: (float(_w[m_].mean()), float(_w[m_].std())) for m_ in ("masked_ridge", "lms_selected", "lms_converged", "nearest_prototype")},
+               "diff": float(_d.mean()), "better": int((_d < 0).sum()), "neg_std": {m_: float(_g.get_group(m_).negative_std_rate.mean()) for m_ in ("masked_ridge", "lms_selected", "lms_converged", "nearest_prototype")},
+               "bad": {m_: (int(_g.get_group(m_).large_errors.sum()), int(_g.get_group(m_).large_errors_passing_gate.sum())) for m_ in ("masked_ridge", "lms_selected")}}
+ML_SEL = _MC.selected_epochs.iloc[0]
+ML_TRAIN0, ML_TRAIN_SEL = float(_MC[_MC.epoch == 0].train_error.iloc[0]), float(_MC[_MC.epoch == ML_SEL].train_error.iloc[0])
+ML_ETA_COUNTS = _MS.eta.value_counts().to_dict()
+_PS4n = pd.read_csv(ROOT / "results" / "masked_learning_per_sensor.csv")
+_PS4n = _PS4n[(_PS4n.split == "random") & (_PS4n.sensor == "PS4")].set_index("method").rmse
+_L = {}
+for _k, _c in (("TS3", 405), ("PS4", 0)):
+    _h = list(MODEL.missing_features(_k)[1])
+    _e = learned_estimate(MODEL, cycle_cue(HELD[_c], _h), _k)
+    _L[_k] = float(np.sqrt(np.mean(((_e.repaired[_h] - HELD[_c][_h]) / MODEL.std[_h]) ** 2)))
+_L3r, _L4r = _L["TS3"], _L["PS4"]
+check(abs(ML["random"]["rmse"]["masked_ridge"][0] - m1["masked_ridge"]) < 1e-9 and abs(ML["grouped"]["rmse"]["masked_ridge"][0] - cell("grouped", "masked_ridge", "masked_rmse", k=1)) < 1e-9,
+      "the exploratory experiment reproduces the saved ridge numbers of both splits")
+check(ML["random"]["bad"]["masked_ridge"] == (LG["random"]["bad"], LG["random"]["bad"] - round(LG["random"]["pooled"] * LG["random"]["bad"])), "the exploratory experiment has the same 814 large errors, 303 of them passing the gate, as the gate analysis")
 
 # ------------------------------------------------------------------------------------------------ document set-up
 doc = Document()
@@ -138,7 +168,7 @@ def border(cell_, **kw):
 
 
 tab_no, fig_no = [0], [0]
-ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII"]
+ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
 
 
 def table(rows, header, caption, widths, font=7.5, bold_rows=(), left=False):
@@ -298,8 +328,7 @@ two_columns()
 
 # ------------------------------------------------------------------------------------------------ abstract
 abstract = (f"[b][i]Abstract[/i]—[/b]A supervisory system that loses one hydraulic sensor still receives the others. This paper describes, block by block, a module that proposes the missing sensor’s 60 s mean and standard deviation from the sensors that remain "
-            f"and states whether the proposal should be offered. The module stores nine patterns of measured cycles as a Chapter 2 auto-associative memory, recalls with a mask-aware ridge extension that reads only the observed coordinates, converts the result to physical units, "
-            f"applies validity checks, and accepts or flags it with a gate calibrated on validation cycles only; the measured value is revealed afterwards, for evaluation. On {R.RES['dataset']['cycles']:,} measured cycles of a hydraulic test rig (UCI 447), with outages "
+            f"and states whether the proposal should be offered. The chain is: a known sensor outage → nine stored patterns of measured cycles, a Chapter 2 auto-associative memory, read through the observed sensors only (a mask-aware ridge extension; a trained error-correction readout of the same patterns came close but was slightly worse) → a proposed reading in physical units → ACCEPT or FLAG by validity checks and a gate calibrated on validation cycles only → an offline reveal of the measured value, for evaluation. On {R.RES['dataset']['cycles']:,} measured cycles of a hydraulic test rig (UCI 447), with outages "
             f"[b]simulated[/b] on held-out cycles over {R.SEEDS} seeds, the correlation memory fails through cross-talk (error {f3(m1['correlation'])}, worse than the training mean, {f3(m1['zero_fill'])}); the pseudo-inverse reaches {f3(m1['pseudo_inverse'])}, "
             f"the nearest stored pattern {f3(m1['nearest_prototype'])} and the mask-aware ridge {f3(m1['masked_ridge'])} (standardized units). The gate accepts {pct(G('random', 'masked_ridge', 'accepted_frac'))} of cases; accepted estimates have error "
             f"{f3(G('random', 'masked_ridge', 'rmse_acc'))} against {f3(G('random', 'masked_ridge', 'rmse_flag'))} for flagged ones, yet {pct(ridge_bad_missed)} of the large errors still pass. We do not claim fault detection, a deployed controller, closed-loop "
@@ -312,14 +341,17 @@ h1("I. Introduction")
 para("When a pressure, flow, temperature or power sensor of a hydraulic system stops reporting, a supervisory system loses a signal that the remaining sensors partly carry, because all of them respond to the same machine state. "
      "We treat the recovery of that signal as a small engineering module, and for every block we state what goes in and out, what it stores or learns and from which data, the equation implemented, why the block is needed when a sensor is unavailable, and what can fail and how that is handled.")
 para("The module takes one measured 60 s cycle in which one or two sensors are [i]known[/i] to be missing and returns (i) a proposed mean and standard deviation for each missing sensor, in physical units, and (ii) ACCEPT or FLAG. The data contain no missing values and no controller "
-     "commands, so every outage is [b]simulated[/b] on held-out measured cycles, and the supervisory system that would use the output is a proposal, not something we built. The module itself is a linear associative memory with a ridge solve and a distance gate: no classifier, no generative AI model, no actuator interface. [b]We do not claim[/b] that the module detects faults or finds which sensor failed (the missing sensor is an input), "
+     "commands, so every outage is [b]simulated[/b] on held-out measured cycles, and the supervisory system that would use the output is a proposal, not something we built. The module is a memory neural network in the sense of Chapter 2 (stored patterns, weighted readouts) with a ridge solve and a distance gate, and it follows one chain: known outage → stored patterns → proposed reading → ACCEPT or FLAG → offline reveal. It has no classifier, no generative AI model and no actuator interface. [b]We do not claim[/b] that the module detects faults or finds which sensor failed (the missing sensor is an input), "
      "that it works in a deployed controller or a closed loop, or that it responds in real time: its inputs are statistics of a complete 60 s cycle, so a proposal can exist only after the cycle has ended.")
 para("Contributions: (i) a block-level description of the chain with the equations, the data each block is fitted on, and how its failures are handled; (ii) the correlation, pseudo-inverse and error-correction memories of Chapter 2 [1] implemented from scratch and checked against the course exercises; "
-     "(iii) three additions of ours, labelled as such: a mask-aware ridge recall, validity rules, and an observed-cue accept/flag gate; (iv) a leakage-safe evaluation and a live demonstration that computes the proposal first and reveals the measured value second.")
+     "(iii) three additions of ours, labelled as such: a mask-aware ridge recall, validity rules, and an observed-cue accept/flag gate; (iv) a leakage-safe evaluation and a live demonstration that computes the proposal first and reveals the measured value second; (v) an exploratory trained observed-to-hidden readout, stored with the model and shown beside the ridge after the reveal as a tested comparison, never as the decision.")
+
+para("[b]Related work.[/b] Estimating one failed sensor from redundant ones with an auto-associative neural network has been studied on a simulated turbofan engine [2]; that nonlinear network and its fault-detection results concern a different model and system, and we make no score comparison. "
+     "The hydraulic data [3], [4] contain no failed sensors, which is why our outages are simulated.")
 
 # ------------------------------------------------------------------------------------------------ II. the module block by block
 h1("II. The Recovery Module, Block by Block")
-para("Fig. 1 shows the chain. Block numbers match the cards below; the function that implements each block is listed in TECHNICAL_DEFENSE_GUIDE.md. Orange blocks exist only because the outage is simulated or because the result is being evaluated; blue blocks are the module itself; the dashed block is the proposed supervisory system, which is not built or tested. "
+para("Fig. 1 shows the chain. Block numbers match the cards below; the function that implements each block is listed in TECHNICAL_DEFENSE_GUIDE.md. Orange blocks exist only because the outage is simulated or because the result is being evaluated; blue blocks are the module itself; the dashed block is the proposed supervisory system, which is not built or tested. Read the chain as: known outage → stored patterns → proposed reading → ACCEPT or FLAG → offline reveal. "
      "[b]TRAIN[/b], [b]VAL[/b] and [b]TEST[/b] denote cycles used to fit, to choose settings, and only to evaluate.", keep_next=True)
 figure("ieee_fig1_system.png", "The recovery chain. Numbers refer to the block cards of Section II and to the steps of Table I.", width=3.35)
 
@@ -404,7 +436,7 @@ eq("M_‹corr› = B Aᵀ = A Aᵀ", 2)
 para(f"and for a stored key M a_‹j› = a_‹j› + v_‹j›, with cross-talk v_‹j› = Σ_‹k≠j› a_‹k› (a_‹k›ᵀ a_‹j›). The cross-talk vanishes when the keys are orthogonal (a sufficient condition). Ours are not (mean |cosine| {f3(R.F0['mean_abs_similarity'])}), so even the stored keys are recalled with a Frobenius error of {COR:.1f}.")
 para("[b]Pseudo-inverse memory.[/b] ", keep_next=True)
 eq("M_‹pinv› = B A^‹+› = A A^‹+›", 3)
-para(f"For B = A this is the orthogonal projector onto the span of the keys: stored keys are recalled exactly and a damaged cue is replaced by the part of it inside the span. With independent keys A^‹+› = (AᵀA)^‹−1›Aᵀ; ours are dependent (rank 8), so the program uses NumPy’s SVD-based pinv, and the computed projector keeps one rounding-level direction (removing it lowers the error from {f3(m1['pseudo_inverse'])} to {f3(rank8_k1)}; extended report [4]). "
+para(f"For B = A this is the orthogonal projector onto the span of the keys: stored keys are recalled exactly and a damaged cue is replaced by the part of it inside the span. With independent keys A^‹+› = (AᵀA)^‹−1›Aᵀ; ours are dependent (rank 8), so the program uses NumPy’s SVD-based pinv, and the computed projector keeps one rounding-level direction (removing it lowers the error from {f3(m1['pseudo_inverse'])} to {f3(rank8_k1)}; extended report [5]). "
      "[b]Error correction.[/b] Starting from M = 0, pairs are visited in a fixed order:", keep_next=True)
 eq("M ← M + η (b_‹k› − M a_‹k›) a_‹k›ᵀ", 4)
 para(f"One update multiplies pair k’s residual by 1 − η‖a_‹k›‖². It is a strict contraction only for 0 < η‖a_‹k›‖² < 2: at η‖a_‹k›‖² = 2 the residual merely changes sign without shrinking, and above 2 it grows, so the code refuses η‖a_‹k›‖² ≥ 2. The rule approaches the pseudo-inverse memory without inverting a matrix. "
@@ -431,6 +463,12 @@ for m_, lab in (("zero_fill", "Zero fill"), ("nearest_prototype", "Nearest patte
 table(rows, ["method, same cue", f"TS3 (truth {T3['truth'][0]:.1f} °C)", f"PS4 (truth {T4['truth'][0]:.0f} bar)"], "Estimated mean / hidden-feature RMSE for the two cycles of Table I, every method on the same cue. The mask-aware row is the module’s proposal.", [1.3, 1.1, 1.1], 7.5, bold_rows=(5,))
 para(f"Table II connects the equations to the program. In TS3 the theory shows directly: the correlation memory’s cross-talk gives {CMP['TS3']['correlation'][0] * _m.std[T3['h'][0]] + _m.mean[T3['h'][0]]:.1f} °C (worse than the training mean, {CMP['TS3']['zero_fill'][0] * _m.std[T3['h'][0]] + _m.mean[T3['h'][0]]:.1f} °C); the pseudo-inverse and error correction land within one degree; the ridge is closer than all three of the Chapter 2 memories (the nearest pattern, {CMP['TS3']['nearest_prototype'][0] * _m.std[T3['h'][0]] + _m.mean[T3['h'][0]]:.1f} °C, happens to be closer still). "
      f"In PS4 the nearest stored pattern, which happens to have PS4 ≈ 0, is best, and the ridge is worse than the pseudo-inverse: it believes the observed coordinates more, and they are unlike the patterns.")
+
+para("[b]A learned masked readout (exploratory).[/b] Equation (5) is a closed-form solve; the chapter’s own way to obtain a weight matrix is to learn it. For one known mask we therefore also trained a single-layer readout W from W = 0 on the observed-to-hidden parts of the nine stored patterns, u_‹k› = a_‹k›[O] → v_‹k› = a_‹k›[H] (this is not the case B = A), "
+     "with the error-correction rule of Chapter 2, and recalled ẑ_‹H› = W z_‹O›:", keep_next=True)
+eq("W ← W + η (v_‹k› − W u_‹k›) u_‹k›ᵀ", 7)
+para(f"Only the stored training-derived keys are used for learning. The learning rate (0.1, 0.5 or 1) and the stopping epoch (a fixed grid up to {max(__import__('masked_learning').EPOCH_GRID)}) were chosen on validation cycles, one choice per seed and split, on the same cues as the ridge λ. "
+     "Because A_‹H›(A_‹O›ᵀA_‹O› + λI)^‹−1›A_‹O›ᵀ is the exact minimizer of ‖A_‹H› − W A_‹O›‖² + λ‖W‖², training with that penalty to convergence returns the ridge (tested), and early stopping acts like λ: equivalence, not improvement, is the expected outcome (Section VII). The selected weights are trained once, when the model is built, and stored with it under an identity that covers the keys, the two settings and the weights; at run time nothing is refitted. The demonstration applies them to the same cue and mask after the reveal, labelled a tested comparison, and recover() with its gate and validity policy uses the ridge only.")
 
 # ------------------------------------------------------------------------------------------------ V. gate calibration
 h1("V. Calibrating the Gate Without Hidden Readings")
@@ -524,7 +562,21 @@ rows = [["hidden truth reaches the proposal", "impossible by interface: recover(
         ["accepted but wrong (large error passes)", f"not handled: {pct(ridge_bad_missed)} of large errors pass", "results, Table IV"],
         ["observed readings changed by the repair", "observed copied through unchanged", "copy-through test"]]
 table(rows, ["failure", "behaviour", "guarded by"], "Failure modes of the module and their handling; every row is covered by an automated test except the accepted-but-wrong case.", [1.35, 1.35, 0.8], 7, left=True)
-para(f"[b]Tested.[/b] The mathematics against the course exercises and hand examples; absence of leakage (the model is unchanged when test cycles are altered); the runtime path against the benchmark over all test cases; the compute-then-reveal demonstration offline; and the computation time of the module on one laptop: a median of {LAT_INF:.2f} ms for the call and {LAT_PREP:.2f} ms to compute the 28 features of the 13 observed sensors from raw samples already in memory. "
+_R, _G = ML["random"], ML["grouped"]
+para(f"[b]An exploratory learned readout.[/b] Table VIII and Fig. 5 compare the learned masked readout of Section IV with the ridge on the same cues, masks and seeds. It does learn the stored pairs (for TS3, seed 0, the stored-pair error falls from {ML_TRAIN0:.2f} to {ML_TRAIN_SEL:.2f} in {ML_SEL} epochs) "
+     f"but it is not better: {_R['rmse']['lms_selected'][0]:.3f} against {_R['rmse']['masked_ridge'][0]:.3f} on the ordinary and {_G['rmse']['lms_selected'][0]:.3f} against {_G['rmse']['masked_ridge'][0]:.3f} on the grouped split, "
+     f"better than the ridge in {_R['better']} of {R.SEEDS} ordinary and {_G['better']} of {R.SEEDS} grouped seeds, with a seed-to-seed spread of about {_R['rmse']['masked_ridge'][1]:.2f}. Trained to convergence it is worse ({_R['rmse']['lms_converged'][0]:.3f}), so the stopping epoch is the regulariser. "
+     f"Its gate behaviour is similar: {_R['bad']['lms_selected'][1]} of its {_R['bad']['lms_selected'][0]} large errors pass the gate, against {_R['bad']['masked_ridge'][1]} of {_R['bad']['masked_ridge'][0]} for the ridge. We therefore keep the ridge as the module’s estimator. "
+     f"On the two demonstration cues the trained readout gives {_L3r:.2f} (TS3) and {_L4r:.2f} (PS4) against {T3['rmse']:.2f} and {T4['rmse']:.2f} for the ridge, but averaged over every PS4 test case it is slightly worse ({_PS4n['lms_selected']:.2f} against {_PS4n['masked_ridge']:.2f}); nothing was tuned on PS4. "
+     "These test cohorts were already used, so the comparison is exploratory; two-sensor masks were not tried.")
+rows = [["Mask-aware ridge (module)", *(f"{ML[sp_]['rmse']['masked_ridge'][0]:.3f} ± {ML[sp_]['rmse']['masked_ridge'][1]:.3f}" for sp_ in ("random", "grouped")), f"{pct(ML['random']['neg_std']['masked_ridge'], 2)} / {pct(ML['grouped']['neg_std']['masked_ridge'], 2)}"],
+        ["Learned masked readout", *(f"{ML[sp_]['rmse']['lms_selected'][0]:.3f} ± {ML[sp_]['rmse']['lms_selected'][1]:.3f}" for sp_ in ("random", "grouped")), f"{pct(ML['random']['neg_std']['lms_selected'], 2)} / {pct(ML['grouped']['neg_std']['lms_selected'], 2)}"],
+        ["Same, trained to convergence", *(f"{ML[sp_]['rmse']['lms_converged'][0]:.3f} ± {ML[sp_]['rmse']['lms_converged'][1]:.3f}" for sp_ in ("random", "grouped")), f"{pct(ML['random']['neg_std']['lms_converged'], 2)} / {pct(ML['grouped']['neg_std']['lms_converged'], 2)}"],
+        ["Nearest stored pattern", *(f"{ML[sp_]['rmse']['nearest_prototype'][0]:.3f} ± {ML[sp_]['rmse']['nearest_prototype'][1]:.3f}" for sp_ in ("random", "grouped")), "0% / 0%"],
+        ["Learned − ridge, paired", *(f"{ML[sp_]['diff']:+.3f} (better in {ML[sp_]['better']} of {R.SEEDS})" for sp_ in ("random", "grouped")), ""]]
+table(rows, ["Method", "1 hidden, ordinary", "1 hidden, grouped", "negative std (ord. / grp.)"], f"Exploratory comparison, hidden-feature RMSE (standardized units), mean ± standard deviation over {R.SEEDS} seeds; the learning rate and stopping epoch were chosen on validation cycles.", [1.2, 0.78, 0.78, 0.74], 7, bold_rows=(0,))
+figure("ieee_fig7_masked_curve.png", "Learned masked readout for one mask (TS3 hidden, seed 0, ordinary split): validation RMSE and stored-pair error against the epoch; the ridge and the unstopped interpolant are references.", width=3.3)
+para(f"[b]Tested.[/b] The mathematics against the course exercises and hand examples; absence of leakage (the model is unchanged when test cycles are altered); the runtime path against the benchmark over all test cases; the compute-then-reveal demonstration offline, with an offline replay of eight held-out cycles through the same function; and the computation time of the module on one laptop: a median of {LAT_INF:.2f} ms for the call and {LAT_PREP:.2f} ms to compute the 28 features of the 13 observed sensors from raw samples already in memory. "
      "[b]Not tested:[/b] any closed loop, plant model or actuator command; real failures (drift, stuck values, partial outages); detecting or locating a failing sensor; robustness to noise in the raw samples; other machines. "
      "Because the features summarize a whole 60 s cycle, the earliest a proposal can exist is the end of the cycle; the millisecond figures are computation time, not a response time, and are no evidence of real-time control.")
 para("[b]Reproducibility.[/b] One command regenerates every number and figure from the saved data, the tested environment is pinned, and the demonstration runs offline; the commands are in the project README and the function-level map is in TECHNICAL_DEFENSE_GUIDE.md.")
@@ -532,8 +584,8 @@ para("[b]Reproducibility.[/b] One command regenerates every number and figure fr
 # ------------------------------------------------------------------------------------------------ VIII. conclusion
 h1("VIII. Limitations and Conclusion")
 para(f"Outages are simulated on clean cycles of one laboratory rig and the missing sensor is given. Five seeds share test cohorts, the sweeps reuse them and the PS4 example was chosen from test outcomes, so the analyses are descriptive; only λ and τ were chosen on validation data. The ridge and the gate are our additions, shown on one rig, and the valid range of PS4 is not established: the pressure floor is an assumption, and a pressure mean between −1.01325 bar and 0 is not excluded. "
-     f"Within these limits the chain behaves as designed: the correlation memory is ruined by cross-talk, the pseudo-inverse and error correction repair it, a mask-aware recall that uses the known outage is best here ({f3(m1['masked_ridge'])}), and the same stored patterns give a usable but imperfect accept/flag decision. "
-     "The result is a supervisory recovery proposal evaluated on simulated outages; making it a tested supervisory function would need real failures, a plant model and a closed-loop study.")
+     f"Within these limits the chain behaves as designed: the correlation memory is ruined by cross-talk, the pseudo-inverse and error correction repair it, a mask-aware recall that uses the known outage is best here ({f3(m1['masked_ridge'])}) and a trained error-correction readout of the same patterns comes close but is slightly worse, which is why the ridge stays live, and the same stored patterns give a usable but imperfect accept/flag decision. "
+     "The result is a supervisory sensor-recovery module for AI-based control systems, evaluated on simulated outages on measured cycles; it is not a tested closed-loop controller, and making it a tested supervisory function would need real failures, a plant model and a closed-loop study.")
 
 # ------------------------------------------------------------------------------------------------ declarations
 h1("Declarations")
@@ -550,6 +602,7 @@ para("[b]Data and code.[/b] UCI dataset 447 (Helwig, Pignanelli, Schütze; CC BY
 # ------------------------------------------------------------------------------------------------ references
 h1("References")
 refs = ["H. Y. Kanaan, “Artificial Intelligence Based Control Systems, Part II: Neural Networks, Chapter 2: Single-layer networks,” course slides, USJ Master AI, 2021–2022, slides 3–18.",
+        "D. L. Mattern, L. C. Jaw, T.-H. Guo, R. Graham, and W. McCoy, “Using neural networks for sensor validation,” NASA Tech. Memo. NASA/TM-1998-208483, AIAA Paper 98-3547, Jul. 1998. [Online]. Available: https://ntrs.nasa.gov/citations/19980209658",
         "N. Helwig, E. Pignanelli, and A. Schütze, “Condition monitoring of a complex hydraulic system using multivariate statistics,” in Proc. IEEE I2MTC, Pisa, Italy, 2015, doi: 10.1109/I2MTC.2015.7151267.",
         "“Condition monitoring of hydraulic systems,” UCI Machine Learning Repository, dataset 447. [Online]. Available: https://archive.ics.uci.edu/dataset/447",
         "This project, extended technical report (every sweep, numerical-rank analysis, real-cycle keys): report/report_extended.docx; and TECHNICAL_DEFENSE_GUIDE.md."]

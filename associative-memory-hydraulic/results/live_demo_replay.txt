@@ -1,0 +1,15 @@
+OFFLINE REPLAY of held-out 60 s cycles with SIMULATED outages (the actual recover() path; the measured value is revealed after each decision)
+model a3ce3e3ce898   decision policy validity-v2+assumed-pressure-floor   cycles 0, 50, ... every 50th; sensor of case i = sensors[(5 i) mod 14] (fixed in advance)
+====================================================================================================================
+cycle sensor    proposed mean decision reason                                 revealed error (RMSE, std units)
+    0 PS1         157.320 bar FLAG     unfamiliar cue (gate)                        0.49   (tested trained memory 0.53)
+   50 PS6           8.509 bar ACCEPT   gate and validity checks passed              0.63   (tested trained memory 0.66)
+  100 TS2           60.631 °C ACCEPT   gate and validity checks passed              0.15   (tested trained memory 0.19)
+  150 PS2         107.140 bar ACCEPT   gate and validity checks passed              0.08   (tested trained memory 0.07)
+  200 EPS1         2470.734 W ACCEPT   gate and validity checks passed              0.11   (tested trained memory 0.12)
+  250 TS3           47.150 °C ACCEPT   gate and validity checks passed              0.48   (tested trained memory 0.49)
+  300 PS3           1.954 bar ACCEPT   gate and validity checks passed              0.32   (tested trained memory 0.36)
+  350 FS1         6.605 l/min ACCEPT   gate and validity checks passed              0.06   (tested trained memory 0.08)
+
+This is an offline replay of measured 60-second cycles with simulated outages. It is not real-time, not closed-loop control and not evidence of accuracy: eight cases. The decision and the error
+columns are the ridge's; the trained memory is shown only as a tested comparison.

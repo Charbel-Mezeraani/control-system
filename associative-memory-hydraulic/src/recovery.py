@@ -18,6 +18,10 @@ Bad input
     1-2 the gate was validated on, a non-finite estimate, an impossible negative standard deviation, and, under decision policy v2 only, an estimated pressure mean below
     PRESSURE_FLOOR_BAR (an ASSUMPTION-based, post-hoc, exploratory screen; all reported as computed, never clamped). Other means, and pressure means between the floor and 0, are NOT range-checked.
 
+Tested comparison (not part of recover()): a model built with learned=True also carries the trained observed-to-hidden readouts of src/masked_learning.py, one per one-sensor mask, learned from the stored
+TRAIN-derived keys with the Chapter 2 error-correction rule; the learning rate and the stopping epoch were chosen on VALIDATION cycles when the bundle was built, and the weights are stored, never refitted
+at run time. learned_estimate() applies them to the same cue and mask. It has no gate and no validity policy of its own: the ACCEPT/FLAG decision in recover() applies to the ridge estimate only.
+
 Traceability: model_id identifies only the stored model parameters (scaler, patterns, lambda, threshold). The DECISION POLICY is named separately in RecoveryResult.policy:
   validity-v1                          gate + finite/std/missing-count checks (the runtime as first built)
   validity-v2+assumed-pressure-floor   v1 + the assumed pressure floor (the default). The same fitted memory and threshold can therefore give different decisions under v1 and v2,
@@ -34,6 +38,7 @@ import numpy as np
 
 from data import feature_indices
 from memory import correlation_memory, error_correction_memory, pseudo_inverse_memory
+from masked_learning import learned_identity, readout_weights, fit_choice
 from selective import calibrate_threshold, nearest_score
 
 UNITS = {**{f"PS{i}": "bar" for i in range(1, 7)}, "EPS1": "W", "FS1": "l/min", "FS2": "l/min", **{f"TS{i}": "°C" for i in range(1, 5)}, "VS1": "mm/s"}
@@ -100,10 +105,11 @@ class RecoveryModel:
     tau: float
     meta: dict
     _mem: dict = field(default_factory=dict, repr=False)
+    learned: dict | None = None    # optional tested comparison: {'eta', 'epochs', 'sensors', 'W' (n_sensors x 2 x 26), 'selected_on', 'val_rmse'}; never used by recover()
 
     # ---------------------------------------------------------------- construction
     @classmethod
-    def from_setup(cls, S, accept_fraction: float | None = None) -> "RecoveryModel":
+    def from_setup(cls, S, accept_fraction: float | None = None, learned: bool = False) -> "RecoveryModel":
         """Take an evaluate.Setup (training-fitted scaler and keys). lambda is tuned on validation cycles if not yet done; the threshold is the validation quantile of selective.py."""
         if S.lam is None:
             S.tune_lambda()
@@ -112,11 +118,30 @@ class RecoveryModel:
         meta = {"seed": int(S.seed), "split": S.split, "keys": S.keys, "k_per_state": int(S.cfg["k_per_state"]), "eta": float(S.cfg["eta"]),
                 "max_epochs": int(S.cfg["max_epochs"]), "tol": float(S.cfg["tol"]), "accept_fraction": float(frac), "max_validated_missing": MAX_VALIDATED_MISSING,
                 "counts": {k: int(len(v)) for k, v in S.idx.items()}}
-        return cls(names=list(S.names), sensors=list(S.sensors), mean=S.scaler.mean_.copy(), std=S.scaler.std_.copy(), A=S.A.copy(), P=S.P.copy(), lam=float(S.lam), tau=float(tau), meta=meta)
+        model = cls(names=list(S.names), sensors=list(S.sensors), mean=S.scaler.mean_.copy(), std=S.scaler.std_.copy(), A=S.A.copy(), P=S.P.copy(), lam=float(S.lam), tau=float(tau), meta=meta)
+        if learned:                                           # slow (about half a minute): done once, when a bundle is built; the weights are then stored
+            ch = fit_choice(S, S.cfg["eta_grid"])
+            model.learned = {"eta": float(ch["eta"]), "epochs": int(ch["epochs"]), "sensors": list(S.sensors), "W": readout_weights(S, ch),
+                             "selected_on": "validation cycles: one-sensor masks, noise 0 and 0.5, the cues the ridge lambda search also uses", "val_rmse": float(ch["val_rmse_lms"])}
+        return model
+
+    def learned_arrays(self) -> dict:
+        """Arrays for np.savez: the trained readouts and their configuration (empty when the model has none)."""
+        if self.learned is None:
+            return {}
+        cfg = {k: v for k, v in self.learned.items() if k != "W"}
+        return {"learned_W": np.asarray(self.learned["W"], float), "learned_cfg": np.array(json.dumps(cfg))}
+
+    @property
+    def learned_id(self) -> str | None:
+        """Identity of the trained readouts (stored keys, rule settings, weights); None when the model has none."""
+        if self.learned is None:
+            return None
+        return learned_identity(self.A, self.learned["eta"], self.learned["epochs"], self.learned["W"])
 
     def save(self, path) -> None:
         np.savez_compressed(path, names=np.array(self.names), sensors=np.array(self.sensors), mean=self.mean, std=self.std, A=self.A, P=self.P, lam=self.lam, tau=self.tau,
-                            meta=np.array(json.dumps(self.meta)))
+                            meta=np.array(json.dumps(self.meta)), **self.learned_arrays())
 
     @classmethod
     def load(cls, path) -> "RecoveryModel":
@@ -125,8 +150,11 @@ class RecoveryModel:
 
     @classmethod
     def from_arrays(cls, z) -> "RecoveryModel":
+        learned = None
+        if "learned_W" in z.files:
+            learned = {**json.loads(str(z["learned_cfg"])), "W": np.array(z["learned_W"], float)}
         return cls(names=[str(n) for n in z["names"]], sensors=[str(s) for s in z["sensors"]], mean=np.array(z["mean"], float), std=np.array(z["std"], float), A=np.array(z["A"], float),
-                   P=np.array(z["P"], float), lam=float(z["lam"]), tau=float(z["tau"]), meta=json.loads(str(z["meta"])))
+                   P=np.array(z["P"], float), lam=float(z["lam"]), tau=float(z["tau"]), meta=json.loads(str(z["meta"])), learned=learned)
 
     # ---------------------------------------------------------------- identity and units
     @property
@@ -255,6 +283,51 @@ def chapter2_comparison(model: RecoveryModel, x, missing) -> dict:
     c = np.linalg.solve(model.A[obs].T @ model.A[obs] + model.lam * np.eye(model.A.shape[1]), model.A[obs].T @ z[obs])
     out["masked_ridge"] = model.A[h] @ c
     return out
+
+
+@dataclass(frozen=True)
+class LearnedEstimate:
+    """The trained observed-to-hidden readout applied to the SAME cue and mask as recover(). A tested comparison: it carries no decision."""
+    sensor: str
+    unit: str
+    mean: float                     # estimate of the 60 s mean, physical units
+    std: float                      # estimate of the 60 s standard deviation (may be negative = invalid; never clamped)
+    finite: bool
+    std_nonnegative: bool
+    repaired: np.ndarray            # 28 physical values: observed copied through unchanged, missing = estimate
+    learned_id: str
+    eta: float
+    epochs: int
+    label: str = "tested comparison, not the live decision (the ACCEPT/FLAG decision applies to the ridge estimate only)"
+
+
+def learned_estimate(model: RecoveryModel, x, missing) -> LearnedEstimate | None:
+    """Apply the stored trained readout of ONE missing sensor to the cue `x` (28 physical features; the missing entries are never read). Same standardization as recover(). Returns None when the model
+    has no trained readouts or when more than one sensor is missing (the readouts were trained for one-sensor masks). Nothing is refitted here, no hidden value is accepted, and the estimate is
+    reported as computed: not clamped, not gated."""
+    if model.learned is None:
+        return None
+    try:
+        x = np.array(x, dtype=float)
+    except (TypeError, ValueError):
+        raise RecoveryInputError("`x` must be a numeric vector of 28 features") from None
+    if x.shape != (model.p,):
+        raise RecoveryInputError(f"`x` must have shape ({model.p},), got {x.shape}")
+    sensors, h = model.missing_features(missing)
+    if len(sensors) != 1:
+        return None
+    obs = np.setdiff1d(np.arange(model.p), h)
+    if not np.all(np.isfinite(x[obs])):
+        return None
+    z = (x[obs] - model.mean[obs]) / model.std[obs]
+    W = np.asarray(model.learned["W"], float)[model.learned["sensors"].index(sensors[0])]
+    est_z = W @ z
+    est = model.to_physical(h, est_z)
+    im, isd = model.names.index(f"{sensors[0]}_mean"), model.names.index(f"{sensors[0]}_std")
+    mean, std = float(est[list(h).index(im)]), float(est[list(h).index(isd)])
+    repaired = x.copy()
+    repaired[h] = est                                              # observed coordinates keep exactly the input values
+    return LearnedEstimate(sensors[0], UNITS.get(sensors[0], ""), mean, std, bool(np.isfinite(est).all()), bool(std >= 0), repaired, model.learned_id, model.learned["eta"], model.learned["epochs"])
 
 
 def cycle_cue(x_full, missing_features) -> np.ndarray:

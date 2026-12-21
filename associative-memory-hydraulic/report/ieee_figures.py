@@ -235,9 +235,35 @@ def course():
     _save(fig, "ieee_fig6_course.png")
 
 
+def masked_curve():
+    """Exploratory: the learned masked error-correction readout for one mask (TS3 hidden, seed 0, ordinary split): validation RMSE and training error against the epoch, with ridge as a reference."""
+    c = pd.read_csv(ROOT / "results" / "masked_learning_curve.csv")
+    c = c[c.epoch >= 1]
+    sel = float(c.selected_epochs.iloc[0])
+    fig, ax = plt.subplots(figsize=(W, 2.05))
+    ax.semilogx(c.epoch, c.val_rmse, color=BLUE, lw=1.3, label="learned readout, validation RMSE")
+    ax.axhline(float(c.val_rmse_ridge_k1.iloc[0]), color=ORANGE, lw=1.0, ls="--", label="mask-aware ridge")
+    ax.axhline(float(c.val_rmse_pinv_interpolant.iloc[0]), color=GREY, lw=0.9, ls=":", label=r"interpolant $A_H A_O^{+}$")
+    ax.axvline(sel, color=MUTED, lw=0.6)
+    ax.set_ylim(1.0, 1.31)
+    ax.text(sel * 0.9, 1.012, "epoch %d chosen" % sel, fontsize=5.4, color=MUTED, va="bottom", ha="right", rotation=90)
+    ax.set_xlabel("epoch (learning rate %.1f)" % float(c.eta.iloc[0]))
+    ax.set_ylabel("validation RMSE, TS3 hidden")
+    ax2 = ax.twinx()
+    ax2.semilogx(c.epoch, c.train_error, color="#5a8f3d", lw=0.9, label=r"stored-pair error $\|A_H - W A_O\|$ (right)")
+    ax2.set_ylabel("stored-pair error", color="#5a8f3d")
+    ax2.set_ylim(0, 0.9)
+    ax2.tick_params(axis="y", colors="#5a8f3d")
+    ax2.spines["right"].set_visible(True)
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax.legend(h1 + h2, l1 + l2, frameon=False, fontsize=5.4, loc="upper right", handlelength=1.4, ncol=1)
+    ax.grid(color=GRID, lw=0.4)
+    _save(fig, "ieee_fig7_masked_curve.png")
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for f in (system, calibration, main_results, gate, live, sweeps, course):
+    for f in (system, calibration, main_results, gate, live, sweeps, course, masked_curve):
         f()
     print("wrote", ", ".join(sorted(p.name for p in OUT.glob("ieee_fig*.png"))))
 

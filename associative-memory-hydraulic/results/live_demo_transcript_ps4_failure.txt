@@ -1,4 +1,4 @@
-LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: random split, seed 0, 9 stored patterns, ridge lambda 0.1   decision policy validity-v2+assumed-pressure-floor
+LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: random split, seed 0, 9 stored patterns, ridge lambda 0.1   decision policy validity-v2+assumed-pressure-floor   trained readout d7cfe6285020
 ==============================================================================================================
 1. The measured cycle and the SIMULATED outage
    Sensor(s) PS4 declared MISSING: PS4_mean, PS4_std are withheld (the recovery function receives NaN there).
@@ -13,9 +13,9 @@ LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: ran
    gate score 3.984   threshold (validation) 0.464   -> FLAG
    FLAG: PS4: assumed-implausible mean: estimated mean -5.208 bar is below the assumed floor -1.01325 bar (assumption: gauge sensor at standard atmosphere; PS4's reference is not documented); gate score 3.984 is above the threshold 0.464: the observed readings are unlike every stored pattern; the ridge estimate is shown for analysis only, NOT as an accepted replacement (applies to the mask-aware ridge estimate only)
    cue source: computed from the raw 60 s samples of the 13 observed sensors
-   feature preparation (mean and std of those sensors' raw samples, already in memory; disk reading EXCLUDED): first call 1.300 ms, median 1.010 ms
-      (reading the raw files from disk took 25.1 ms and is not counted; the cue agrees with the saved observed features to 4.3e-11)
-   inference = recover() on the cue (validation, standardization, ridge solve, gate score; raw reading and feature preparation EXCLUDED): first call 1.284 ms, median of 100 calls 0.884 ms
+   feature preparation (mean and std of those sensors' raw samples, already in memory; disk reading EXCLUDED): first call 1.099 ms, median 0.747 ms
+      (reading the raw files from disk took 21.9 ms and is not counted; the cue agrees with the saved observed features to 4.3e-11)
+   inference = recover() on the cue (validation, standardization, ridge solve, gate score; raw reading and feature preparation EXCLUDED): first call 1.277 ms, median of 100 calls 0.536 ms
    These are measured latencies of a 60-second summary model on this machine, not real-time control; the result is a supervisory proposal.
 
 3. REVEAL: what was withheld
@@ -32,7 +32,13 @@ LIVE RECOVERY  held-out test cycle 0 (dataset cycle 1)   model a3ce3e3ce898: ran
    error-correction memory                estimate (PS4_mean 2.494, PS4_std 1.183)   hidden-feature RMSE 2.16
    mask-aware ridge  <- the proposal      estimate (PS4_mean -5.208, PS4_std 0.590)   hidden-feature RMSE 1.37
 
-5. What this does and does not show
+5. TESTED COMPARISON, not the live decision: the trained observed -> hidden memory on the SAME cue and mask
+   PS4: estimate mean -1.9782 bar (error -1.9782), std 0.2809 bar (error +0.2809)   hidden-feature RMSE 0.603   [the ridge proposal above: 1.373]
+   Chapter 2 error-correction rule: a 2 x 26 readout W learned from the stored TRAIN patterns (observed -> hidden rows), learning rate 0.1, stopping epoch 30 chosen on validation cycles,
+   stored in the model (identity d7cfe6285020), not refitted here. It has no gate and no validity policy: the FLAG above is the ridge's decision. If it were used, its estimate would be
+   finite: True; standard deviation non-negative: True (reported as computed, never clamped). Exploratory: the test cohorts of the five-seed comparison were reused.
+
+6. What this does and does not show
    One illustrative held-out case, not evidence. An ACCEPT means only 'the observed readings resemble a stored pattern' and the estimate passed the validity checks of the decision policy shown above
    (finite, std >= 0 and, post hoc, a pressure mean not below -1.01325 bar). That floor is an ASSUMPTION (a gauge sensor at standard atmosphere; the dataset does not say whether PS4 is gauge or absolute),
    not a guaranteed limit: accepted ridge cases still have occasional large errors, and pressure estimates between -1.013 bar and 0 are not excluded.

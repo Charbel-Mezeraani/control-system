@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "src"))                        # our own code fold
 
 import numpy as np  # noqa: E402
 
-from recovery import UNITS, RecoveryModel, RecoveryResult, chapter2_comparison, cycle_cue, recover  # noqa: E402
+from recovery import DEFAULT_POLICY, UNITS, LearnedEstimate, RecoveryModel, RecoveryResult, chapter2_comparison, cycle_cue, learned_estimate, recover  # noqa: E402
 
 BUNDLE = ROOT / "results" / "live_demo_bundle.npz"
 FEATURES = ROOT / "data" / "processed" / "features.npz"
@@ -47,10 +47,10 @@ def build_bundle(path: Path = BUNDLE, features: Path = FEATURES, seed: int = 0) 
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
     feats = load_features(features)
     S = Setup(feats, cfg, seed, "random")
-    model = RecoveryModel.from_setup(S)
+    model = RecoveryModel.from_setup(S, learned=True)           # also trains and stores the validation-selected observed -> hidden readouts (a tested comparison; recover() does not use them)
     te = S.idx["test"]
     np.savez_compressed(path, names=np.array(model.names), sensors=np.array(model.sensors), mean=model.mean, std=model.std, A=model.A, P=model.P, lam=model.lam, tau=model.tau,
-                        meta=np.array(json.dumps(model.meta)), heldout_X=feats["X"][te], heldout_ids=te, heldout_profile=feats["profile"][te])
+                        meta=np.array(json.dumps(model.meta)), heldout_X=feats["X"][te], heldout_ids=te, heldout_profile=feats["profile"][te], **model.learned_arrays())
     return path
 
 
@@ -104,6 +104,8 @@ class Reveal:
     rows: tuple                                      # (method key, estimate in physical units for each missing feature, standardized hidden-feature RMSE)
     condition: dict
     raw_check: float | None = None                   # raw-enabled runs only: max |features recomputed from the hidden sensor's raw samples - saved measured features|, computed AFTER the proposal
+    learned: LearnedEstimate | None = None           # TESTED COMPARISON: the trained observed -> hidden readout on the same cue and mask (None: one sensor missing only, model has none)
+    learned_rmse: float | None = None
 
 
 class LiveSession:
@@ -159,7 +161,9 @@ class LiveSession:
         comp = chapter2_comparison(m, p.cue, list(p.sensors))
         rows = tuple((k, m.to_physical(h, comp[k]), float(np.sqrt(np.mean((comp[k] - zt) ** 2)))) for k, _ in METHOD_LABELS)
         rmse = float(np.sqrt(np.mean(((p.result.repaired[h] - truth[h]) / m.std[h]) ** 2))) if p.result.repaired is not None else float("nan")
-        return Reveal(truth, rmse, rows, self.heldout.condition(p.cycle), raw_check)
+        lrn = learned_estimate(m, p.cue, list(p.sensors))                       # from the SAME cue object the ridge saw (hidden features NaN); the truth is used below only to score it
+        lrn_rmse = float(np.sqrt(np.mean(((lrn.repaired[h] - truth[h]) / m.std[h]) ** 2))) if lrn is not None else None
+        return Reveal(truth, rmse, rows, self.heldout.condition(p.cycle), raw_check, lrn, lrn_rmse)
 
     def _read_raw(self, raw_dir: Path, sensors, row: int) -> dict:
         for s in sensors:
@@ -209,7 +213,7 @@ def render_proposal(p: Proposal, model: RecoveryModel) -> str:
     L = []
     a = L.append
     a(f"LIVE RECOVERY  held-out test cycle {p.cycle} (dataset cycle {p.dataset_cycle})   model {r.model_id}: {model.meta['split']} split, seed {model.meta['seed']}, "
-      f"{model.A.shape[1]} stored patterns, ridge lambda {model.lam:g}   decision policy {r.policy}")
+      f"{model.A.shape[1]} stored patterns, ridge lambda {model.lam:g}   decision policy {r.policy}" + (f"   trained readout {model.learned_id}" if model.learned else ""))
     a("=" * 110)
     a("1. The measured cycle and the SIMULATED outage")
     a(f"   Sensor(s) {', '.join(p.sensors)} declared MISSING: {', '.join(model.names[i] for i in p.missing_features)} are withheld (the recovery function receives NaN there).")
@@ -262,7 +266,19 @@ def render_reveal(p: Proposal, rv: Reveal, model: RecoveryModel) -> str:
         _, est, rmse = next(row for row in rv.rows if row[0] == key)
         a(f"   {label:38s} estimate ({', '.join(f'{model.names[i]} {v:.3f}' for i, v in zip(h, est))})   hidden-feature RMSE {rmse:.2f}")
     a("")
-    a("5. What this does and does not show")
+    a("5. TESTED COMPARISON, not the live decision: the trained observed -> hidden memory on the SAME cue and mask")
+    L_ = rv.learned
+    if L_ is None:
+        a("   not available here (the trained readouts exist for one missing sensor only, or this model carries none)")
+    else:
+        im, isd = model.names.index(f"{L_.sensor}_mean"), model.names.index(f"{L_.sensor}_std")
+        a(f"   {L_.sensor}: estimate mean {L_.mean:.4f} {L_.unit} (error {L_.mean - rv.truth[im]:+.4f}), std {L_.std:.4f} {L_.unit} (error {L_.std - rv.truth[isd]:+.4f})   hidden-feature RMSE {rv.learned_rmse:.3f}"
+          f"   [the ridge proposal above: {rv.rmse_ridge:.3f}]")
+        a(f"   Chapter 2 error-correction rule: a 2 x 26 readout W learned from the stored TRAIN patterns (observed -> hidden rows), learning rate {L_.eta:g}, stopping epoch {L_.epochs} chosen on validation cycles,")
+        a(f"   stored in the model (identity {L_.learned_id}), not refitted here. It has no gate and no validity policy: the {r.status} above is the ridge's decision. If it were used, its estimate would be")
+        a(f"   finite: {L_.finite}; standard deviation non-negative: {L_.std_nonnegative} (reported as computed, never clamped). Exploratory: the test cohorts of the five-seed comparison were reused.")
+    a("")
+    a("6. What this does and does not show")
     a("   One illustrative held-out case, not evidence. An ACCEPT means only 'the observed readings resemble a stored pattern' and the estimate passed the validity checks of the decision policy shown above")
     a("   (finite, std >= 0 and, post hoc, a pressure mean not below -1.01325 bar). That floor is an ASSUMPTION (a gauge sensor at standard atmosphere; the dataset does not say whether PS4 is gauge or absolute),")
     a("   not a guaranteed limit: accepted ridge cases still have occasional large errors, and pressure estimates between -1.013 bar and 0 are not excluded.")
@@ -283,6 +299,37 @@ def run_case(session: LiveSession, name: str, cycle: int, sensors, pause: bool, 
     second = render_reveal(p, session.reveal(p), session.model)
     out(second)
     return first + "\n\n" + second
+
+
+REPLAY_CYCLES = tuple(range(0, 400, 50))          # fixed BEFORE running: every 50th held-out cycle; the sensor of the i-th case is model.sensors[(5 i) mod 14]
+
+
+def replay(session: LiveSession, out=print, cycles=REPLAY_CYCLES) -> str:
+    """A short OFFLINE REPLAY of held-out 60-second cycles through the actual recover() path (the same propose -> decide -> reveal functions as the demo): the proposed value, ACCEPT or FLAG,
+    the reason, and the error that is revealed afterwards. Cycles and sensors are fixed in advance, not chosen by their outcomes. This is not real-time and not closed-loop control."""
+    m = session.model
+    L = ["OFFLINE REPLAY of held-out 60 s cycles with SIMULATED outages (the actual recover() path; the measured value is revealed after each decision)",
+         f"model {m.model_id}   decision policy {DEFAULT_POLICY}   cycles {', '.join(str(c) for c in cycles[:3])}, ... (every 50th in the saved replay); sensor of case i = sensors[(5 i) mod 14] (fixed in advance)",
+         "=" * 116,
+         f"{'cycle':>5} {'sensor':6} {'proposed mean':>16} {'decision':8} {'reason':36} {'revealed error (RMSE, std units)':>34}"]
+    for i, cycle in enumerate(cycles):
+        sensor = m.sensors[(5 * i) % len(m.sensors)]
+        p = session.propose(cycle, [sensor], None, repeats=1)
+        rv = session.reveal(p)
+        r = p.result
+        e = r.estimates[0] if r.estimates else None
+        reasons = []
+        for t in r.reasons:
+            reasons.append("unfamiliar cue (gate)" if "gate score" in t else "assumed pressure floor" if "assumed-implausible" in t else "negative std" if "negative" in t else t[:30])
+        reason = "gate and validity checks passed" if r.status == "ACCEPT" else ", ".join(reasons)
+        tested = f"   (tested trained memory {rv.learned_rmse:.2f})" if rv.learned_rmse is not None else ""
+        L.append(f"{cycle:5d} {sensor:6} {'-' if e is None else format(e.mean, '.3f') + ' ' + e.unit:>16} {r.status:8} {reason:36} {rv.rmse_ridge:>12.2f}{tested}")
+    L.append("")
+    L.append("This is an offline replay of measured 60-second cycles with simulated outages. It is not real-time, not closed-loop control and not evidence of accuracy: a few cases. The decision and the error")
+    L.append("columns are the ridge's; the trained memory is shown only as a tested comparison.")
+    text_ = "\n".join(L)
+    out(text_)
+    return text_
 
 
 def interactive(session: LiveSession, raw_dir: Path | None) -> None:
@@ -319,6 +366,7 @@ def main(argv=None) -> int:
     ap.add_argument("--pause", action="store_true", help="wait for Enter before the reveal")
     ap.add_argument("--interactive", action="store_true")
     ap.add_argument("--save", action="store_true", help="write results/live_demo_transcript_<name>.txt")
+    ap.add_argument("--replay", action="store_true", help="offline replay of eight held-out cycles through the same recover() path (writes results/live_demo_replay.txt with --save)")
     ap.add_argument("--rebuild", action="store_true", help="rebuild the bundle from data/processed/features.npz")
     ap.add_argument("--no-raw", action="store_true", help="use the saved features instead of computing the cue from the raw samples of the observed sensors")
     a = ap.parse_args(argv)
@@ -333,6 +381,11 @@ def main(argv=None) -> int:
     raw_dir = None if a.no_raw else RAW_DIR
     if a.interactive:
         interactive(session, raw_dir)
+        return 0
+    if a.replay:
+        text = replay(session)
+        if a.save:
+            (ROOT / "results" / "live_demo_replay.txt").write_text(text + "\n", encoding="utf-8")
         return 0
     if (a.cycle is None) != (a.sensors is None):
         ap.error("--cycle and --sensors go together")

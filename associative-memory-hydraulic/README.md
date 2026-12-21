@@ -30,6 +30,7 @@ before their scores existed. **Still for the authors to complete, because only t
 | `project_meta.json` | names, date, contributions, AI statement: the one place the authors fill in |
 | `run_all.py` | one command that regenerates every number and figure |
 | `src/recovery.py` | **runtime recovery API**: `recover(model, x_physical, missing)` returns the ridge estimate in physical units (mean and std), the repaired vector (observed readings copied through), ACCEPT/FLAG, score, threshold and model identity; bad inputs raise or FLAG, never a silent ACCEPT |
+| `src/masked_learning.py`, `src/masked_learning_experiment.py`, `results/masked_learning_*.csv` | **tested comparison**: the Chapter 2 error-correction rule learns a 2 × 26 observed → hidden readout per one-sensor mask from the stored TRAIN keys (learning rate and stopping epoch chosen on validation cycles); `recovery.py::learned_estimate` applies the stored weights to the same cue; the five-seed comparison is exploratory (reused test cohorts). **Ridge stays the live estimator**; `recover()` and its ACCEPT/FLAG decision do not use the readouts |
 | `src/recovery_audit.py` | runs the real `recover()` over every test cycle and sensor; writes `results/recovery_audit.csv` with the invalid-output rate next to the saved benchmark |
 | `demo/live_demo.py` | **live demo**: choose a held-out cycle and one or two missing sensors, see the proposal and decision, then reveal the withheld measurements and the Chapter 2 comparison (offline, from `results/live_demo_bundle.npz`) |
 | `demo/offline_demo.py` | static fallback: prints the saved values of one held-out case (no data, no training, no internet) |
@@ -41,7 +42,7 @@ before their scores existed. **Still for the authors to complete, because only t
 | `src/ps4_zero_state.py` | why PS4 is the hardest sensor: it reads exactly zero (mean and std) in 56% of cycles, tied to the cooler condition; writes `results/ps4_zero_state.json` |
 | `report/build_report.py`, `report/report.docx`, `report/report.pdf` | **the submission report**: eight-page limit, two-column IEEE-style (currently 6 pages), written as a systems paper about the supervisory recovery module: block cards, a traced measured cycle, the memories and the mask-aware extension, gate calibration, evidence, failure handling. Every number comes from `results/` via `report/claims.py` (asserts each qualitative claim) and `report/livenums.py` (runs the real `recover()`); figures from `report/ieee_figures.py` |
 | `report/build_report_extended.py`, `report/report_extended.docx` | the long technical write-up with every sweep (about 21 pages), kept as an appendix |
-| `slides/build_slides.py`, `slides/presentation_navy_final.pptx`, `slides/navy_figures.py`, `slides/navykit.py` | **the main talk (navy theme)**: 11 slides in a fixed order (title, problem, solution, architecture, course memories, mask-aware reconstruction, decision logic, simulation protocol, live demo, evidence and failure, conclusion), planned 10:00 inside a 12:00 limit; slides 4–7 are the technical center; speaker notes carry timings and an A/B split. The earlier light version is `slides/build_slides_light.py` → `slides/presentation.pptx` (with `slide_figures.py`, `slidekit.py`) |
+| `slides/build_slides.py`, `slides/presentation ai based.pptx`, `slides/navy_figures.py`, `slides/navykit.py` | **the main talk (navy theme)**: 11 slides in a fixed order (title, problem, solution, architecture, course memories, mask-aware reconstruction, decision logic, simulation protocol, live demo, evidence and failure, conclusion), planned 10:00 inside a 12:00 limit; slides 4–7 are the technical center; speaker notes carry timings and an A/B split. The earlier light version is `slides/build_slides_light.py` → `slides/presentation.pptx` (with `slide_figures.py`, `slidekit.py`) |
 | `slides/build_backup.py`, `slides/presentation_backup.pptx` | the **technical backup** as a separate deck (ridge derivation, gate numbers, PS4 and the assumed pressure floor, Exercise 3, sweeps, numerical rank, grouped split, real-cycle keys, limits, reproducibility, data overview) |
 | `slides/build_slides_extended.py`, `slides/presentation_extended.pptx` | the 25-slide deck with every sweep |
 
@@ -64,12 +65,14 @@ python -I slides/build_slides.py
 python -m pytest tests -q
 python -I demo/offline_demo.py                  # static fallback
 python demo/live_demo.py                        # live recovery, then reveal (needs numpy; plain python, because -I ignores user-site packages)
+python demo/live_demo.py --replay --save        # offline replay of eight held-out cycles through the same recover() path (results/live_demo_replay.txt)
+python src/masked_learning_experiment.py        # the exploratory five-seed comparison of the trained readout with the ridge (about 3 minutes)
 python src/recovery_audit.py                    # runtime path vs the saved benchmark (about 1 minute)
 python src/ps4_zero_state.py                    # the PS4 zero-state analysis (about 1 minute)
 python report/ieee_figures.py                   # the report's column-width figures
 python report/build_report.py                    # report.docx (then export to PDF and count the pages)
 python slides/navy_figures.py                   # navy slide diagrams and charts
-python slides/build_slides.py                   # presentation_navy_final.pptx (11 main slides)
+python slides/build_slides.py                   # presentation ai based.pptx (11 main slides)
 python slides/build_backup.py                   # presentation_backup.pptx (technical backup)
 ```
 `-I` runs Python in isolated mode, which ignores user-site packages: install the requirements into the active environment (a virtual environment), not with `pip install --user`. The zip's SHA-256 we used is

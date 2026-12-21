@@ -23,7 +23,7 @@ def test_report_is_a_two_column_us_letter_document_with_the_title_and_figures():
     xml = _docx_xml()
     assert xml.count('<w:cols w:num="2"') == 1                                   # the body is in two columns after the single-column title block
     assert 'w:w="12240" w:h="15840"' in xml                                      # US Letter, as an IEEE conference paper
-    assert xml.count("<wp:inline") == 4                                          # system diagram, course check, gate calibration, gate results
+    assert xml.count("<wp:inline") == 5                                          # system diagram, course check, gate calibration, gate results, exploratory learned-readout curve
     text = re.sub(r"<[^>]+>", "", xml)
     assert TITLE in text
     for leftover in ("[b]", "[/b]", "[i]", "[/i]", "‹", "›"):
@@ -89,7 +89,7 @@ def test_speaker_notes_carry_the_timing_and_the_talk_stays_under_twelve_minutes(
         ends.append((a, b))
     assert ends[0][0] == 0 and all(ends[i][1] == ends[i + 1][0] for i in range(len(ends) - 1))
     assert 10 * 60 <= ends[-1][1] <= 11 * 60                                  # planned 10:00, two minutes of slack inside the 12:00 limit
-    want = [20, 40, 50, 70, 55, 70, 50, 40, 95, 70, 40]                       # the requested durations in seconds
+    want = [20, 40, 50, 70, 60, 70, 50, 40, 95, 70, 35]                       # the requested durations in seconds
     assert [b - a for a, b in ends] == want
 
 
