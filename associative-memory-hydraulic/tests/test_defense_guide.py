@@ -9,6 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "TECHNICAL_DEFENSE_GUIDE.md"
 PPTX = next((q for q in (ROOT / "slides" / "presentation_navy_final.pptx", ROOT / "slides" / "presentation ai based.pptx") if q.exists()), ROOT / "slides" / "presentation_navy_final.pptx")      # the builder writes the first name; the authors renamed their copy to the second
+PPTX = type(PPTX)(__import__("os").environ.get("DECK_PPTX", PPTX))      # QA hook: point the tests at a scratch build
 TEXT = GUIDE.read_text(encoding="utf-8")
 
 

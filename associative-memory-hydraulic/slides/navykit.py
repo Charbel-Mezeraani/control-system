@@ -120,7 +120,7 @@ def slide(t, sub=None, number=True):
     bar = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.6), Inches(1.06), Inches(1.4), Inches(0.06))
     bar.fill.solid(); bar.fill.fore_color.rgb = CYAN; bar.line.fill.background()
     if sub:
-        text(s, sub, 0.55, 1.14, 12.2, 0.55, size=17, color=MUTED, bullet=False, name="sub: " + sub[:30])
+        text(s, sub, 0.55, 1.14, 12.2, 0.55, size=20, color=MUTED, bullet=False, name="sub: " + sub[:30])
     if number:
         n = len(prs.slides)
         text(s, str(n), 12.45, 0.1, 0.6, 0.5, size=13, color=SLATE, bullet=False, align=PP_ALIGN.RIGHT, name="slide number")
@@ -236,3 +236,35 @@ def node_motif(slide, left, top, width, height, n_in=5, n_out=4, missing=None, n
         o.line.color.rgb = CYAN; o.line.width = Pt(1.25); _alpha(o.line, 85)
         o.name = f"output {j + 1}"
     return grp
+
+
+# ------------------------------------------------------------------------------------------------ editable diagram parts (native shapes, not pictures)
+def node(slide, t, left, top, width, height, size=22, fill=PANEL, edge=CYAN, color=INK, bold=False, dashed=False, lw=2.0, name="node", align=PP_ALIGN.CENTER):
+    """A rounded box with centred text (a paragraph spec or a list of them): one editable shape, used for the simple diagrams on slides 4 and 6."""
+    b = _shape(slide, left, top, width, height, fill, edge, dashed=dashed, lw=lw, radius=0.12)
+    b.name = name
+    tf = b.text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    tf.margin_left = tf.margin_right = Inches(0.15)
+    paras = [t] if isinstance(t, (str, dict)) else list(t)
+    _fill_frame(tf, paras, size, color, bold, False, align, space=3)
+    need = _need(paras, width - 0.3, size)
+    if need > height + 0.05:
+        problems.append(f"{name}: needs about {need:.2f} in but the box is {height:.2f} in")
+    return b
+
+
+def arrow(slide, x0, y0, x1, y1, color=CYAN, dashed=False, lw=3.0, head=True, name="arrow"):
+    """A straight connector with an arrow head at (x1, y1) (inches)."""
+    from pptx.enum.shapes import MSO_CONNECTOR
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x0), Inches(y0), Inches(x1), Inches(y1))
+    c.line.color.rgb = color
+    c.line.width = Pt(lw)
+    if dashed:
+        c.line.dash_style = 4
+    if head:
+        ln = c.line._get_or_add_ln()
+        ln.append(ln.makeelement(qn("a:tailEnd"), {"type": "triangle", "w": "med", "len": "med"}))
+    c.name = name
+    return c

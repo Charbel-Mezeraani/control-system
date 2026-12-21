@@ -89,7 +89,7 @@ def idea():
     y, h = 14.2, 13.0
     box(ax, 0.5, y, 17, h, "13 working\nsensors\n(a partial cue)", fc=DEEP, ec=SLATE, size=15)
     box(ax, 21.2, y, 22, h, "", fc=PANEL, ec=CYAN)
-    ax.text(32.2, y + h / 2 + 2.0, "Stored memory:\ntypical machine\npatterns (Chapter 2)", ha="center", va="center", fontsize=15, color=INK, linespacing=1.25)   # text sits high: the slide adds a small weighted-link icon in the strip below
+    ax.text(32.2, y + h / 2 + 2.0, "Stored associative\nmemory: typical\nmachine patterns", ha="center", va="center", fontsize=15, color=INK, linespacing=1.25)   # text sits high: the slide adds a small weighted-link icon in the strip below
     box(ax, 47.2, y, 24, h, "Mask-aware solve\non the observed\nsensors (our extension)", fc=PANEL_HI, ec=CYAN, size=15, bold=True, lw=2.6)
     box(ax, 75.4, y, 12.4, h, "Proposed\nvalue", fc=DEEP, ec=CYAN, size=15)
     box(ax, 90.4, y, 9.2, h, "ACCEPT\nor FLAG", fc=CYAN, ec=CYAN, size=14, bold=True, color=BG)
@@ -97,7 +97,7 @@ def idea():
         arrow(ax, x0, y + h / 2, x1, y + h / 2)
     ax.text(32.2, y - 1.9, "stored once, before use", ha="center", va="center", fontsize=12.5, color=MUTED)
     ax.text(59.2, y - 1.9, "recomputed for every cue", ha="center", va="center", fontsize=12.5, color=CYAN, fontweight="bold")
-    box(ax, 0.5, 0.6, 58, 8.0, "Idea: the other sensors respond to the same machine state, so the stored\npatterns that match them tell what the missing sensor usually reads", fc=DEEP, ec=DEEP, size=13)
+    box(ax, 0.5, 0.6, 58, 8.0, "The working sensors show the machine state;\nstored patterns say what the missing one usually reads", fc=DEEP, ec=DEEP, size=14.5)
     box(ax, 62, 0.6, 37.6, 8.0, "supervisory system: uses the value\nonly on ACCEPT (proposed, not built here)", fc=BG, ec=SLATE, ls="--", size=12, color=MUTED)
     arrow(ax, 95.0, y - 0.3, 95.0, 8.9, color=SLATE, ls="--")
     save(fig, "navy_idea.png")
@@ -106,70 +106,7 @@ def idea():
 PERI = "#7FA8FF"       # trained-readout colour: the tested comparison, kept distinct from the cyan recovery path and the amber evaluation-only steps
 
 
-def _lines(ax, x, ytop, title, body, tcol=INK, bcol=INK, tsize=11.8, bsize=11.2, step=2.05):
-    """Bold title and body lines inside a box whose top edge is ytop (data units)."""
-    ax.text(x, ytop - 1.9, title, fontsize=tsize, fontweight="bold", color=tcol, va="center")
-    for i, b in enumerate(body):
-        ax.text(x, ytop - 1.9 - step * (i + 1) - 0.25, b, fontsize=bsize, color=bcol, va="center")
-
-
-# ------------------------------------------------------------------------------------------------ slide 4
-def arch(cal):
-    """Stored (left: nine patterns, ridge + decision settings, scaler, trained readout weights) versus run time (right). One cue feeds the live ridge path and the trained comparison path;
-    only the ridge path has a decision gate; the hidden measurement appears only in the offline reveal. Matches RecoveryModel, recover(), learned_estimate() and demo/live_demo.py."""
-    fig, ax = _canvas(12.3, 6.1)                       # ymax = 49.59
-    ax.add_patch(FancyBboxPatch((0.3, 0.5), 27.4, 48.8, boxstyle="round,pad=0,rounding_size=1.4", fc="#123761", ec=CYAN, lw=2.0))
-    ax.text(1.7, 47.7, "STORED IN THE MODULE", fontsize=14.5, fontweight="bold", color=CYAN, va="center")
-    ax.text(1.7, 45.6, "fitted before use, fixed at run time", fontsize=11, color=MUTED, va="center")
-    stored = [(36.0, "NINE STORED PATTERNS", ["keys A: k-means, 3 per", "pump state · TRAIN cycles"], PANEL_HI, CYAN, "-", 2.4, CYAN),
-              (26.2, "RIDGE + DECISION SETTINGS", [f"λ = 0.1 · gate τ = {cal:.3f}", "validity policy · VALIDATION"], PANEL, INK, "-", 2.0, INK),
-              (15.8, "SCALER", ["mean μ, std σ of 28 features", "TRAIN cycles (1,323)"], DEEP, SLATE, "-", 1.5, MUTED),
-              (3.6, "TRAINED READOUT WEIGHTS", ["$W_{H,O}$ per sensor: TRAIN pairs,", "η and stop epoch: VALIDATION"], DEEP, PERI, "--", 2.2, PERI)]
-    for y0, ttl, body, fc, ec, ls, lw, tc in stored:
-        box(ax, 1.4, y0, 25.2, 8.6, "", fc=fc, ec=ec, ls=ls, lw=lw)
-        _lines(ax, 2.3, y0 + 8.6, ttl, body, tcol=tc)
-    ax.add_patch(FancyBboxPatch((29.0, 0.5), 70.7, 48.8, boxstyle="round,pad=0,rounding_size=1.4", fc=DEEP, ec=MUTED, lw=1.6))
-    ax.text(30.5, 47.7, "AVAILABLE AT RUN TIME", fontsize=14.5, fontweight="bold", color=INK, va="center")
-    ax.text(53.0, 47.7, "one cycle, one known missing sensor", fontsize=11.5, color=MUTED, va="center")
-    # live lane: ridge reconstruction -> decision -> proposal
-    ax.add_patch(FancyBboxPatch((30.3, 27.6), 68.4, 17.8, boxstyle="round,pad=0,rounding_size=1.0", fc="#123761", ec=CYAN, lw=2.0))
-    ax.text(31.8, 43.6, "LIVE · RIDGE: proposal and ACCEPT / FLAG · no hidden value used", fontsize=12.2, fontweight="bold", color=CYAN, va="center")
-    top = [(31.8, 20.6, "4  Reconstruct (ridge)\nsolve $c$ from $A_O$ and $z_O$\n$\\hat{z}_H = A_H\\,c$", PANEL_HI, CYAN, INK, False),
-           (55.2, 20.6, "5  Decide (ridge only)\nscore $s$ vs τ\n+ validity policy", PANEL_HI, CYAN, INK, False),
-           (78.6, 19.0, "6  Proposal\n+ ACCEPT / FLAG", CYAN, CYAN, BG, True)]
-    for x, w, t, fc, ec, col, bold in top:
-        box(ax, x, 29.6, w, 11.2, t, fc=fc, ec=ec, size=12.3, bold=bold, color=col, lw=2.0)
-    arrow(ax, 52.6, 35.2, 54.9, 35.2)
-    arrow(ax, 76.0, 35.2, 78.3, 35.2)
-    # the shared cue
-    box(ax, 31.8, 15.8, 20.6, 8.6, "1  Features: 28 numbers\n2  Outage mask: S = NaN\n3  Standardize → cue $z_O$", fc=DEEP, ec=CYAN, size=11.8, lw=1.8)
-    arrow(ax, 42.1, 24.6, 42.1, 29.3)
-    arrow(ax, 42.1, 15.6, 42.1, 10.9, color=PERI, ls="--")
-    ax.text(43.6, 26.9, "same cue", fontsize=11.2, color=CYAN, va="center", style="italic")
-    # offline reveal
-    box(ax, 57.0, 15.8, 41.2, 8.6, "7  REVEAL (offline, evaluation only)\nthe measured hidden value is read here, after the decision;\nit scores the ridge proposal and the trained comparison", fc=BG, ec=AMBER, ls="--", size=11.4, lw=2.2, color=INK)
-    arrow(ax, 88.0, 29.3, 88.0, 24.7, color=AMBER, lw=2.2)
-    ax.text(86.6, 26.2, "after the decision", fontsize=11, color=AMBER, va="center", ha="right", style="italic")
-    arrow(ax, 70.0, 10.9, 70.0, 15.5, color=AMBER, ls="--", lw=1.8)
-    # comparison lane: trained readout, no gate
-    ax.add_patch(FancyBboxPatch((30.3, 1.0), 68.4, 12.4, boxstyle="round,pad=0,rounding_size=1.0", fc=BG, ec=PERI, ls="--", lw=1.8))
-    ax.text(46.0, 11.9, "TESTED COMPARISON · no gate", fontsize=12.2, fontweight="bold", color=PERI, va="center")
-    bot = [(31.8, 20.6, "4′  Trained readout\n$\\hat{z}_H = W_{H,O}\\,z_O$", DEEP, PERI, INK, "--"),
-           (55.2, 20.6, "Comparison estimate\nnot the proposal", DEEP, PERI, INK, "--"),
-           (78.6, 19.0, "no decision gate\nof its own", BG, SLATE, MUTED, "--")]
-    for x, w, t, fc, ec, col, ls in bot:
-        box(ax, x, 2.0, w, 8.6, t, fc=fc, ec=ec, size=12.0, color=col, ls=ls, lw=1.8)
-    arrow(ax, 52.6, 6.3, 54.9, 6.3, color=PERI, ls="--")
-    arrow(ax, 76.0, 6.3, 78.3, 6.3, color=SLATE, ls="--")
-    # stored -> run time
-    arrow(ax, 26.7, 40.3, 31.5, 40.3, color=CYAN, lw=2.2)
-    arrow(ax, 26.7, 30.5, 31.5, 30.5, color=INK, lw=2.0)
-    arrow(ax, 26.7, 20.1, 31.5, 20.1, color=SLATE, lw=1.8)
-    arrow(ax, 26.7, 7.0, 31.5, 7.0, color=PERI, ls="--", lw=2.0)
-    save(fig, "navy_arch.png")
-
-
-# ------------------------------------------------------------------------------------------------ slide 6
+# ------------------------------------------------------------------------------------------------ (not used by the current deck)
 def cue(tr):
     fig = plt.figure(figsize=(12.3, 3.55))
     ax = fig.add_axes([0.0, 0.0, 0.60, 1.0])
@@ -258,36 +195,28 @@ def calibration(s_ts3, s_ps4):
 
 # ------------------------------------------------------------------------------------------------ slide 8
 def protocol(counts, rows):
-    """Slide 8: one case (hide -> propose -> decide -> reveal), then the offline replay of eight cycles through the real recover() (rows come from demo/live_demo.py::replay_rows), then the data split as a thin strip."""
+    """Slide 8: one case (hide -> propose -> decide -> reveal), then the offline replay of eight cycles through the real recover() (rows come from demo/live_demo.py::replay_rows). The data split is in the notes,
+    not on the slide. `counts` is kept for the signature the builder has always used."""
     fig, ax = _canvas(12.4, 4.55)                      # ymax = 36.7
-    ax.text(0.5, 35.4, "ONE CASE", fontsize=12.5, fontweight="bold", color=MUTED, va="center")
-    spec = [(0.5, "1  HIDE\nknown sensor's mean + std\n= NaN (simulated outage)", BG, AMBER, "--", INK, False),
-            (26.0, "2  PROPOSE\nrecover(): stored patterns\n+ observed sensors", PANEL_HI, CYAN, "-", INK, False),
-            (51.5, "3  DECIDE\nACCEPT or FLAG\n(ridge gate + validity)", CYAN, CYAN, "-", BG, True),
-            (77.0, "4  REVEAL\nmeasured value read only\nnow, to score (offline)", BG, AMBER, "--", INK, False)]
+    spec = [(0.5, "1  HIDE\nthe known sensor\nbecomes NaN", BG, AMBER, "--", INK, False),
+            (26.0, "2  PROPOSE\nstored patterns +\nworking sensors", PANEL_HI, CYAN, "-", INK, False),
+            (51.5, "3  DECIDE\nACCEPT or FLAG\n(ridge only)", CYAN, CYAN, "-", BG, True),
+            (77.0, "4  REVEAL\nmeasured value,\nonly now (offline)", BG, AMBER, "--", INK, False)]
     for x, t, fc, ec, ls, col, bold in spec:
-        box(ax, x, 24.0, 22.5, 9.4, t, fc=fc, ec=ec, ls=ls, size=13.2, bold=bold, color=col, lw=2.2)
+        box(ax, x, 23.2, 22.5, 12.2, t, fc=fc, ec=ec, ls=ls, size=15.5, bold=bold, color=col, lw=2.4)
     for x0 in (23.1, 48.6, 74.1):
-        arrow(ax, x0, 28.7, x0 + 2.6, 28.7, lw=2.2)
+        arrow(ax, x0, 29.3, x0 + 2.6, 29.3, lw=2.4)
     n_acc, n_flag = sum(r["status"] == "ACCEPT" for r in rows), sum(r["status"] == "FLAG" for r in rows)
-    ax.text(0.5, 21.9, f"OFFLINE REPLAY · the real recover() on {len(rows)} measured cycles chosen in advance (every 50th, one sensor each)", fontsize=12.5, fontweight="bold", color=INK, va="center")
+    ax.text(0.5, 19.6, f"OFFLINE REPLAY · the real recover() on {len(rows)} cycles chosen in advance", fontsize=15, fontweight="bold", color=INK, va="center")
     w, g = 11.0, 1.571
     for i, r in enumerate(rows):
         x = 0.5 + i * (w + g)
         flag = r["status"] == "FLAG"
-        box(ax, x, 11.6, w, 8.4, "", fc=BG if flag else DEEP, ec=AMBER if flag else CYAN, lw=2.4 if flag else 1.5)
-        ax.text(x + w / 2, 17.9, r["sensor"], ha="center", va="center", fontsize=13.5, fontweight="bold", color=AMBER if flag else INK)
-        ax.text(x + w / 2, 15.6, f"cycle {r['cycle']}", ha="center", va="center", fontsize=11, color=MUTED)
-        ax.text(x + w / 2, 13.2, r["status"], ha="center", va="center", fontsize=12.5, fontweight="bold", color=AMBER if flag else CYAN)
-    ax.text(0.5, 9.7, f"a demo trace: {n_acc} ACCEPT, {n_flag} FLAG on these eight cases, not an acceptance-rate estimate", fontsize=12.5, color=AMBER, va="center", style="italic")
-    ax.text(0.5, 6.9, "data split, made BEFORE anything is fitted (60 / 20 / 20, stratified by pump state; seed 0)", fontsize=11.5, color=MUTED, va="center")
-    w3 = [counts["train"], counts["val"], counts["test"]]
-    tot, x, span = sum(w3), 0.5, 99.0
-    spec2 = [("TRAIN", "patterns, scaler, readout weights", PANEL_HI, CYAN), ("VAL", "λ, τ, η, epoch", PANEL, PERI), ("TEST", "only evaluates", DEEP, INK)]
-    for (nm, what, fc, ec), n in zip(spec2, w3):
-        ww = span * n / tot
-        box(ax, x, 0.7, ww - 0.7, 5.0, f"{nm} {n:,}: {what}", fc=fc, ec=ec, size=11.3, lw=1.4)
-        x += ww
+        box(ax, x, 6.6, w, 10.6, "", fc=BG if flag else DEEP, ec=AMBER if flag else CYAN, lw=2.6 if flag else 1.6)
+        ax.text(x + w / 2, 14.4, r["sensor"], ha="center", va="center", fontsize=16, fontweight="bold", color=AMBER if flag else INK)
+        ax.text(x + w / 2, 11.6, f"cycle {r['cycle']}", ha="center", va="center", fontsize=12, color=MUTED)
+        ax.text(x + w / 2, 8.5, r["status"], ha="center", va="center", fontsize=14, fontweight="bold", color=AMBER if flag else CYAN)
+    ax.text(0.5, 2.6, f"a demo trace: {n_acc} ACCEPT, {n_flag} FLAG, not an acceptance rate", fontsize=15, color=AMBER, va="center", style="italic")
     save(fig, "navy_protocol.png")
 
 
@@ -358,49 +287,18 @@ def main_chart():
     save(fig, "navy_main.png")
 
 
-def readouts():
-    """Slide 6: the stored TRAIN patterns feed (i) the live ridge path and (ii) the trained error-correction readout; both read the SAME observed cue z_O. Only the ridge is the live estimator."""
-    fig, ax = _canvas(12.4, 3.3)                       # ymax = 26.6
-    ax.text(0.8, 25.2, "stored patterns A (TRAIN)", fontsize=14, fontweight="bold", va="center")
-    x0, cw = 0.8, 2.15
-    for i in range(9):                                 # the stored matrix: 26 observed rows over 2 hidden rows, nine columns
-        ax.add_patch(plt.Rectangle((x0 + i * cw, 9.6), cw * 0.9, 12.6, fc=PANEL_HI, ec=BG, lw=0.8))
-        ax.add_patch(plt.Rectangle((x0 + i * cw, 5.4), cw * 0.9, 3.6, fc=AMBER, ec=AMBER, lw=0.0))
-        if i < 8:
-            ax.add_patch(plt.Rectangle((x0 + i * cw + cw * 0.9, 5.4), cw * 0.1, 3.6, fc=AMBER, ec=AMBER, lw=0.0))
-    ax.text(x0 + 4.5 * cw, 16.0, "$A_O$\n26 observed rows", ha="center", va="center", fontsize=14, color=INK, linespacing=1.25)
-    ax.text(x0 + 4.5 * cw, 7.2, "$A_H$: 2 hidden rows", ha="center", va="center", fontsize=12.5, color=BG, fontweight="bold")
-    ax.text(0.8, 2.4, "known outage: hidden rows\nare never read from the cue", fontsize=12.5, color=AMBER, va="center", style="italic", linespacing=1.2)
-    ax.text(25.0, 25.3, "RIDGE · live path: closed form, solved for every cue", fontsize=13.5, fontweight="bold", color=CYAN, va="center")
-    top = [(25.0, 22.5, "same observed cue $z_O$\nsolve for the mixture $c$", PANEL_HI, False), (51.0, 22.5, "read the hidden rows\n$\\hat{z}_H = A_H\\,c$", PANEL_HI, False), (77.0, 22.5, "ridge proposal\n→ ACCEPT / FLAG", CYAN, True)]
-    for x, w, t, fc, live in top:
-        box(ax, x, 15.2, w, 8.8, t, fc=fc, ec=CYAN, size=14, bold=live, color=BG if live else INK, lw=2.4)
-    arrow(ax, 47.7, 19.6, 50.7, 19.6)
-    arrow(ax, 73.7, 19.6, 76.7, 19.6)
-    ax.text(25.0, 12.9, "TRAINED MEMORY · tested comparison: Chapter 2 error-correction rule", fontsize=13.5, fontweight="bold", color=PERI, va="center")
-    bot = [("stored TRAIN pairs\n$A_O \\rightarrow A_H$", DEEP), ("error-correction\nweights $W_{H,O}$\n(validation-selected)", DEEP), ("same observed\ncue $z_O$", DEEP), ("learned estimate\n$W_{H,O}\\,z_O$\nno gate", BG)]
-    bx = [25.0 + i * 19.4 for i in range(4)]
-    for x, (t, fc) in zip(bx, bot):
-        box(ax, x, 1.8, 16.0, 9.2, t, fc=fc, ec=PERI, ls="--", size=12.3, lw=1.9)
-    for x in bx[:3]:
-        arrow(ax, x + 16.1, 6.4, x + 19.2, 6.4, color=PERI, ls="--")
-    arrow(ax, 20.3, 17.5, 24.7, 19.0, color=CYAN, lw=2.2)
-    arrow(ax, 20.3, 12.0, 24.7, 6.6, color=PERI, ls="--", lw=2.0)
-    save(fig, "navy_readouts.png")
-
-
 def choice():
     """Slide 10: ONE compact comparison, five-seed mean hidden-feature RMSE, ridge (live) versus the trained readout (tested), on both splits. The numbers come from results/masked_learning_runs.csv."""
     runs = pd.read_csv(ROOT / "results" / "masked_learning_runs.csv")
     m = {sp: runs[(runs.split == sp) & (runs.sigma == 0.0)].pivot(index="seed", columns="method", values="masked_rmse").mean() for sp in ("random", "grouped")}
-    fig, ax = _canvas(5.85, 2.75)                      # ymax = 47
-    ax.text(0.8, 44.6, "five-seed mean hidden-feature RMSE (lower is better)", fontsize=12, color=MUTED, va="center")
-    ax.text(51.0, 35.0, "Ridge\n(live)", fontsize=13.5, fontweight="bold", color=CYAN, ha="center", va="center", linespacing=1.15)
-    ax.text(83.5, 35.0, "Trained readout\n(tested)", fontsize=13.5, fontweight="bold", color=PERI, ha="center", va="center", linespacing=1.15)
-    for y, lab, key in ((15.2, "Ordinary split", "random"), (1.6, "Grouped split", "grouped")):
-        ax.text(1.0, y + 6.0, lab, fontsize=13.5, color=INK, va="center")
-        box(ax, 37.0, y, 28.0, 12.0, f"{m[key].masked_ridge:.3f}", fc=PANEL_HI, ec=CYAN, size=19, bold=True, lw=2.0)
-        box(ax, 68.0, y, 31.0, 12.0, f"{m[key].lms_selected:.3f}", fc=DEEP, ec=PERI, ls="--", size=19, bold=True, lw=1.8)
+    fig, ax = _canvas(5.9, 3.3)                        # ymax = 55.9
+    ax.text(0.8, 53.0, "five-seed mean error (lower is better)", fontsize=13.5, color=MUTED, va="center")
+    ax.text(52.0, 41.0, "Ridge\n(live)", fontsize=17, fontweight="bold", color=CYAN, ha="center", va="center", linespacing=1.15)
+    ax.text(83.0, 41.0, "Trained\n(tested)", fontsize=17, fontweight="bold", color=PERI, ha="center", va="center", linespacing=1.15)
+    for y, lab, key in ((20.0, "Ordinary", "random"), (2.0, "Grouped", "grouped")):
+        ax.text(1.0, y + 7.5, lab, fontsize=17, color=INK, va="center")
+        box(ax, 38.0, y, 28.0, 15.0, f"{m[key].masked_ridge:.3f}", fc=PANEL_HI, ec=CYAN, size=24, bold=True, lw=2.2)
+        box(ax, 69.0, y, 30.0, 15.0, f"{m[key].lms_selected:.3f}", fc=DEEP, ec=PERI, ls="--", size=24, bold=True, lw=2.0)
     save(fig, "navy_choice.png")
 
 
@@ -416,8 +314,6 @@ def main():
     L3, L4 = LIVE["TS3"], LIVE["PS4"]
     problem()
     idea()
-    arch(model.tau)
-    cue(tr)
     decision(model.tau)
     calibration(L3["res"].score, L4["res"].score)
     sys.path.insert(0, str(ROOT / "demo"))
@@ -429,7 +325,6 @@ def main():
     lrn = _rec.learned_estimate(MODEL, _rec.cycle_cue(HELD[405], MODEL.missing_features("TS3")[1]), "TS3")
     demo_sequence({"est": L3["est"].mean, "unit": "°C", "score": L3["res"].score, "tau": L3["res"].threshold, "l_mean": lrn.mean})
     main_chart()
-    readouts()
     choice()
     print("wrote", ", ".join(sorted(p.name for p in OUT.glob("navy_*.png"))))
 
