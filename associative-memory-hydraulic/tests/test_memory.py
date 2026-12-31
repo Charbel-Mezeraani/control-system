@@ -1,4 +1,4 @@
-"""The chapter's mathematics, checked against hand calculations and the professor's exam exercise."""
+"""The mathematics of the associative memories, checked against hand calculations and worked examples."""
 import numpy as np
 import pytest
 
@@ -16,7 +16,7 @@ def test_unit_columns_have_length_one():
     assert np.allclose(np.linalg.norm(unit_columns(A), axis=0), 1)
 
 
-def test_matrix_shapes_follow_the_course():
+def test_matrix_shapes_follow_the_definitions():
     A, B = np.ones((5, 3)), np.ones((2, 3))                    # p = 5, q = 3, m = 2
     assert correlation_memory(A, B).shape == (2, 5) and pseudo_inverse_memory(A, B).shape == (2, 5)
 
@@ -26,7 +26,7 @@ def test_hand_example_cross_talk_is_0_6_and_pinv_is_exact():
     assert np.allclose(h["corr_recall_a1"], [1, 0.6]) and np.allclose(h["pinv_recall_a1"], [1, 0]) and all(h["checks"].values())
 
 
-def test_exam_2021_exercise_4_matches_the_hand_calculation():
+def test_second_worked_example_matches_the_hand_calculation():
     e = verify.exam_exercise_2021()
     assert np.allclose(e["M1_correlation"], [[1, -1, 1, 0], [-1, 0, 0, 1], [1, 1, 0, -1]])          # worked out on paper: sum of b_k a_k^T
     assert e["M2_exact_fractions"] == [["2/3", "-1", "1/3", "-1/3"], ["-1", "0", "0", "1"], ["1", "1", "0", "-1"]]
@@ -105,17 +105,17 @@ def test_mask_aware_ridge_ignores_the_hidden_coordinates():
     assert np.allclose(masked_ridge_recall(A, X, obs, 0.1), masked_ridge_recall(A, X2, obs, 0.1))
 
 
-def test_chapter2_exercise_3_matches_the_printed_solution_on_slide_18():
+def test_noisy_cue_worked_example_matches_its_printed_solution():
     e = verify.chapter2_exercise_3()
     assert all(e["checks"].values())
     assert np.allclose(e["M_corr"], e["printed_M"], atol=6e-4)
     assert e["output_error"] == pytest.approx(0.288, abs=5e-4) and e["input_error"] == pytest.approx(0.027, abs=5e-4)
     assert e["output_error"] > 10 * e["input_error"]                                       # the slide's conclusion: 0.288 >> 0.027, because the keys are not orthogonal
-    # slide 18 prints 0.8945 for the first component; exact arithmetic gives 0.8943, and 0.8945 is what its own ROUNDED matrix gives: a rounding effect, not a different method
+    # the printed solution gives 0.8945 for the first component; exact arithmetic gives 0.8943, and 0.8945 is what its own ROUNDED matrix gives: a rounding effect, not a different method
     assert e["response_to_noisy_a3"][0] == pytest.approx(0.8943, abs=5e-5) and e["response_from_rounded_slide_M"][0] == pytest.approx(0.8945, abs=5e-5)
 
 
-def test_chapter2_exercise_1_pseudo_inverse_is_exact_on_the_three_keys():
+def test_worked_example_pseudo_inverse_is_exact_on_the_three_keys():
     e = verify.chapter2_exercise_1()
     assert all(e["checks"].values()) and e["rank_A"] == 3
     assert e["M_exact_fractions"] == [["-8/5", "-8/5", "-14/5"], ["-6/5", "-1/5", "-3/5"], ["1/5", "1/5", "3/5"], ["24/5", "9/5", "12/5"]]   # M = B A^-1, A is 3x3 with det 5

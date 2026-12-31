@@ -1,4 +1,4 @@
-"""Items from the QA audit: three different singular-value cutoffs, the learning-rate restriction, and the correct reading of the Chapter 2 Exercise 3 error."""
+"""Items from the QA audit: three different singular-value cutoffs, the learning-rate restriction, and the correct reading of the error of a worked noisy-cue example."""
 import numpy as np
 import pytest
 
@@ -46,7 +46,7 @@ def test_one_update_scales_the_pair_residual_by_one_minus_eta_times_squared_leng
         assert np.linalg.norm(b - M @ a) == pytest.approx(abs(1 - eta) * np.linalg.norm(b))
 
 
-def test_exercise_3_total_error_is_existing_cross_talk_plus_the_effect_of_the_noise():
+def test_worked_example_total_error_is_existing_cross_talk_plus_the_effect_of_the_noise():
     e = verify.chapter2_exercise_3()
     A, B, M = np.array(e["A"]), np.array(e["B"]), np.array(e["M_corr"])
     a3n = np.array([1 / 2, 1 / 6, 2 / 3, -1 / 2])

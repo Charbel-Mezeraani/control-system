@@ -169,7 +169,7 @@ def test_the_stored_signatures_are_dependent_by_construction(feats):
 
 
 def test_cutoff_experiment_uses_the_same_cues_as_the_main_experiment(feats):
-    """The chapter pseudo-inverse row of the cutoff experiment must equal the main experiment's pseudo-inverse number: same memory, same cues (also with noise)."""
+    """The full-rank pseudo-inverse row of the cutoff experiment must equal the main experiment's pseudo-inverse number: same memory, same cues (also with noise)."""
     S = ev.Setup(feats, dict(CFG), 0)
     for k, sigma in ((1, 0.0), (2, 0.0), (1, 0.5)):
         main = ev.evaluate(S, "test", k, sigma)["pseudo_inverse"]["masked_rmse"]
