@@ -71,6 +71,22 @@ python slides/build_backup.py                   # presentation_backup.pptx (tech
 `24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2`. Large raw data stays out of Git (`.gitignore`). Generated files that the submission needs and that Git must track:
 `results/svd_cutoff.csv`, `results/gate_*.csv`, `results/key_choice_main.csv`, `results/demo_case.json`, `results/demo_transcript_*.txt` and the figures `fig13` to `fig19`.
 
+## Testing
+
+Run `python -m pytest tests -q` (167 tests in 10 files; all pass on this version). What they check:
+
+| Test file | What it verifies |
+| --- | --- |
+| `tests/test_memory.py`, `tests/test_cutoffs_and_exercise.py` | the mathematics of the memories against hand calculations: correlation cross-talk, pseudo-inverse recall `A A⁺ A = A`, the error-correction update and its convergence range, singular-value cutoffs |
+| `tests/test_pipeline.py` | data handling and the experiment protocol: no leakage between TRAIN, VAL and TEST, fair corruption, reproducibility (synthetic stand-in data only) |
+| `tests/test_selective.py` | the ACCEPT / FLAG gate: the score uses no hidden value, the threshold uses validation cycles only, identical cues for every method |
+| `tests/test_recovery.py` | the run-time `recover()` call: equals the benchmark's mask-aware ridge, observed readings copied through, no access to hidden truth, bad inputs, physical units |
+| `tests/test_masked_learning.py`, `tests/test_learned_runtime.py` | the trained observed-to-hidden readout W: its algebra, leakage safety, relation to ridge, storage in the model and use at run time |
+| `tests/test_live_demo.py` | the demo computes the proposal before the withheld measurements are read; the real TS3 and PS4 examples run offline |
+| `tests/test_documents.py`, `tests/test_navy_deck.py` | the report (two-column, at most eight pages, no leftover markup, numbers match the saved results) and the talk files |
+
+When the report is built, every qualitative claim in its text is also asserted against the saved results; a claim the data do not support stops the build.
+
 ## The experiment in one paragraph
 
 Each 60-second cycle becomes 28 features (mean and standard deviation of the 14 physical sensors; the virtual CE, CP, SE channels are excluded). Cycles are split into train, validation and test before
