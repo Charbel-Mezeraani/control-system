@@ -167,7 +167,7 @@ def border(cell_, **kw):
 
 
 tab_no, fig_no = [0], [0]
-ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
+ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
 
 
 def table(rows, header, caption, widths, font=7.5, bold_rows=(), left=False):
@@ -334,6 +334,27 @@ PASS_POOLED_N = LG["random"]["bad"] - round(LG["random"]["pooled"] * LG["random"
 PASS_RUN = {s_: 1 - aud.loc[s_, "bad_flagged_share"] for s_ in ("random", "grouped")}
 
 
+# ---- extra material: per-sensor errors, design sensitivity, risk-coverage, W versus ridge (all read from saved results)
+SENS = ["PS1", "PS2", "PS3", "PS4", "PS5", "PS6", "EPS1", "FS1", "FS2", "TS1", "TS2", "TS3", "TS4", "VS1"]
+_PS = pd.read_csv(ROOT / "results" / "masked_learning_per_sensor.csv")
+PSN = {sp_: _PS[_PS.split == sp_].pivot(index="sensor", columns="method", values="rmse").loc[SENS] for sp_ in ("random", "grouped")}
+check(all(abs(float(np.sqrt((PSN[sp_].masked_ridge ** 2).mean())) - ms(sp_, 0.0, "masked_ridge")[0]) < 0.03 for sp_ in ("random", "grouped")), "the per-sensor errors combine (root of mean square) to the pooled comparison")
+_QS = pd.read_csv(ROOT / "results" / "summary.csv")
+QSW = _QS[(_QS.experiment == "q_sweep") & (_QS.split == "random") & (_QS.k_hidden == 1) & (_QS.sigma == 0)].pivot(index="q", columns="method", values="masked_rmse_mean")
+_KC = pd.read_csv(ROOT / "results" / "key_choice_main.csv")
+KEYS = _KC[_KC.k_hidden == 1].groupby(["split", "keys", "method"]).masked_rmse.mean()
+check(abs(QSW.loc[9, "masked_ridge"] - ms("random", 0.0, "masked_ridge")[0]) < 1e-9 and abs(KEYS[("random", "centroid", "masked_ridge")] - ms("random", 0.0, "masked_ridge")[0]) < 1e-9, "the sensitivity sweeps contain the main configuration")
+_SV = pd.read_csv(ROOT / "results" / "svd_cutoff.csv")
+SVD_FULL, SVD_SEL = float(_SV[_SV.variant == "chapter_pinv"].test_k1.mean()), float(_SV[_SV.selected].test_k1.mean())
+SVD_RANKS = sorted(int(v_) for v_ in _SV[_SV.selected].rank_kept)
+_RC = pd.read_csv(ROOT / "results" / "gate_risk_coverage.csv")
+RCV = _RC[(_RC.split == "random") & (_RC["keys"] == "centroid") & (_RC.k_hidden == 1) & (_RC.sigma == 0) & (_RC.method == "masked_ridge")].groupby("coverage")[["rmse_score_order", "rmse_oracle_order"]].mean()
+check(abs(RCV.loc[1.0, "rmse_score_order"] - ms("random", 0.0, "masked_ridge")[0]) < 1e-9, "keeping every outage gives the pooled ridge error")
+_EQ = pd.read_csv(ROOT / "results" / "masked_learning_equivalence.csv")
+EQV = _EQ[_EQ.split == "random"].mean(numeric_only=True)
+_ETA_COUNT = _MS.eta.value_counts().to_dict()
+
+
 def signed(v, d=4):
     return (f"{v:+.{d}f}").replace("-", "−")
 
@@ -398,13 +419,14 @@ h1("III. Constructing and Learning the Memory")
 h2("A. From measurements to stored patterns")
 para(f"Each sensor’s raw samples over one cycle ({SAMP['PS4']} for the pressures and motor power, {SAMP['FS1']} for the flows, {SAMP['TS3']} for the temperatures and vibration) are reduced to their mean and population standard deviation, giving x ∈ ℝ^‹28›. The {R.RES['dataset']['cycles']:,} cycles are split 60/20/20 into TRAIN, VAL and TEST before anything is fitted. The mean μ and standard deviation σ of every feature come from TRAIN cycles only, and z_‹i› = (x_‹i› − μ_‹i›)/σ_‹i›.")
 wide_figure("ieee_fig1_architecture.png", "The neural-memory architecture and its stages. TRAIN, VAL and TEST cycles are used respectively to fit, to choose settings and to evaluate. A is the 28 × 9 matrix of stored patterns, c the nine coefficients solved for one cue, and W the trained 2 × 26 matrix for one missing-sensor mask. Blue solid: live path. Purple dashed: trained candidate. Orange: decision and evaluation.", 7.2)
+para(f"The data are the {R.RES['dataset']['cycles']:,} cycles of the UCI test rig. Of its 17 channels we use the 14 physical sensors: six pressures PS1–PS6 (bar) and the motor power EPS1 (W) sampled at 100 Hz, two volume flows FS1–FS2 (l/min) at 10 Hz, four temperatures TS1–TS4 (°C) and the vibration VS1 (mm/s) at 1 Hz. The three virtual channels CE, CP and SE are excluded because they are computed from the physical ones. The pump leakage condition has three states with {R.RES['dataset']['pump_counts']['0']:,}, {R.RES['dataset']['pump_counts']['1']} and {R.RES['dataset']['pump_counts']['2']} cycles, which is why the stored patterns are organized by pump state.")
 para(f"k-means on the standardized TRAIN cycles gives three patterns for each of the three pump-leakage states, so nine columns P; the pump label only organizes storage and is not an input at run time. A is P with unit-length columns. The nine patterns are not nine neurons or layers: they are representative examples of complete sensor behaviour. They are far from orthogonal (mean |cosine| {f3(R.F0['mean_abs_similarity'])}, largest {f3(R.F0['max_abs_similarity'])}) and have numerical rank {R.F0['numerical_rank']}.")
 h2("B. The full-pattern memories")
-para("A linear associative memory recalls a response from a key in one step. Here the responses are the keys, B = A (auto-association):", keep_next=True)
+para("A linear associative memory recalls a response from a key in one step [4]. Here the responses are the keys, B = A (auto-association):", keep_next=True)
 eq("b = M a", 1)
-para(f"The [b]correlation memory[/b] stores every pair by an outer product, M = B Aᵀ. Recalling a stored key returns it plus cross-talk, Σ_‹k≠j› a_‹k› (a_‹k›ᵀa_‹j›), which vanishes for orthogonal keys; with our overlapping patterns even the stored keys come back with a Frobenius error of {COR:.1f}. The [b]pseudo-inverse memory[/b]", keep_next=True)
+para(f"The [b]correlation memory[/b] stores every pair by an outer product, M = B Aᵀ. Recalling a stored key returns it plus cross-talk, Σ_‹k≠j› a_‹k› (a_‹k›ᵀa_‹j›), which vanishes for orthogonal keys; with our overlapping patterns even the stored keys come back with a Frobenius error of {COR:.1f}. The [b]pseudo-inverse memory[/b] [5]", keep_next=True)
 eq("M = B A^‹+›", 2)
-para("is for B = A the projector onto the span of the keys, so every stored key is recalled exactly (A A^‹+› A = A) although the keys are dependent. A cue with a missing sensor is different: M needs a number at every coordinate, we can only put 0 (the training mean), M cannot tell that 0 from a real reading, and the zero-filled cue is not one of the stored keys. [b]Error correction[/b] learns the same full matrix iteratively from M = 0:", keep_next=True)
+para("is for B = A the projector onto the span of the keys, so every stored key is recalled exactly (A A^‹+› A = A) although the keys are dependent. A cue with a missing sensor is different: M needs a number at every coordinate, we can only put 0 (the training mean), M cannot tell that 0 from a real reading, and the zero-filled cue is not one of the stored keys. [b]Error correction[/b] (the Widrow–Hoff rule [6]) learns the same full matrix iteratively from M = 0:", keep_next=True)
 eq("M ← M + η (b_‹k› − M a_‹k›) a_‹k›ᵀ", 3)
 para(f"One update multiplies the residual of pair k by 1 − η‖a_‹k›‖², a contraction only for 0 < η‖a_‹k›‖² < 2 (at 2 it changes sign without shrinking; above 2 it grows). With η = {R.CFG['eta']:g} this full-pattern training [b]has not converged[/b] after {MAXE} epochs (error {R.F0['ec_final_training_error']:.1e}, tolerance {TOL:g}). As a check, our code reproduces a small worked example of this memory with a known answer: an output error of {e3['output_error']:.3f} for an input change of {e3['input_error']:.3f}. That error is the sum of a cross-talk vector (norm {e3['clean_recall_error']:.3f}) and a noise vector (norm {e3['perturbation_only_output']:.3f}). Norms of vectors do not add.")
 h2("C. Training the neural-memory candidate W")
@@ -417,10 +439,18 @@ para(f"and W does not change. The learning rate η (0.1, 0.5 or 1) and the stopp
 figure("ieee_fig7_masked_curve.png", f"Learning of W (seed 0, ordinary split, η = {_LP['eta']:g}; orange: the selected epoch {ML_SEL}). (a) TS3 mask, error on the nine stored pairs: {_c_at(0, 'train_error'):.3f} at the start (W = 0), {_c_at(ML_SEL, 'train_error'):.3f} at epoch {ML_SEL}, {_c_at(2000, 'train_error'):.3f} at epoch 2000. (b) The same, illustrative, mask on validation cycles. (c) Validation RMSE over all masks and noise levels, the criterion that selected the epoch: {_GR.loc[0]:.3f}, {_GR.loc[ML_SEL]:.3f} and {_GR.loc[2000]:.3f} at epochs 0, {ML_SEL} and 2000. Ridge has no epochs; its dashed line is only a reference.", width=3.3)
 para(f"Fig. 2(a) shows that W does learn: the error on the stored associations keeps falling. Recovering [i]new[/i] cycles is a different matter. Over all masks, Fig. 2(c), the validation error is lowest at epoch {ML_SEL} and then rises to {_GR.loc[2000]:.3f}: fitting nine stored patterns ever more closely does not mean predicting held-out sensors better, so validation error, not training error, decides when to stop. The single TS3 curve of Fig. 2(b) behaves differently, still improving a little after epoch {ML_SEL} (lowest {_vmin.val_rmse:.3f} near epoch {int(_vmin.epoch)}); the epoch was not chosen from that curve.")
 
+table([["Scaler", "mean μ and std σ of every feature", "TRAIN", "no free setting"],
+       ["Stored patterns A", "k-means, 3 per pump state; unit-length columns", "TRAIN", "9 patterns, 28×9"],
+       ["Ridge λ (live)", "penalty on the size of c", "VAL", f"grid 10⁻⁴ to 10; λ = 0.1 in all {len(_MS)} setups"],
+       ["W (candidate)", "error correction from W = 0, one 2×26 matrix per sensor", "TRAIN patterns", "14 matrices, 728 weights"],
+       ["η and epoch of W", "learning rate and stopping epoch", "VAL, all masks, noise 0 and 0.5", f"η ∈ {{0.1, 0.5, 1}}: 0.1 in {_ETA_COUNT.get(0.1, 0)} setups, 1 in {_ETA_COUNT.get(1.0, 0)}; stop at {SEL_EPOCHS[0]} to {SEL_EPOCHS[1]} epochs (grid to 2000)"],
+       ["Gate threshold τ", "distance of the observed cue to its nearest stored pattern", "VAL observed cues only", f"τ = {MODEL.tau:.3f} (seed 0, ordinary split)"]],
+      ["component", "what is fitted or chosen", "data used", "setting"], f"What is fitted and what is chosen, and on which data. The {len(_MS)} setups are five seeds with an ordinary and a grouped split. No TEST cycle enters any row.", [0.78, 1.0, 0.6, 1.0], 7, left=True)
+
 # ------------------------------------------------------------------------------------------------ IV. recovering a new missing sensor
 h1("IV. Recovering a New Missing Sensor")
 h2("A. The live mask-aware memory")
-para("The live method does not feed a zero to a fixed matrix. It uses the known mask: find the mixture c of the nine stored patterns that best explains the 26 observed features, with a penalty on its size, and read the two hidden features from the same mixture:", keep_next=True)
+para("The live method does not feed a zero to a fixed matrix. It uses the known mask: find the mixture c of the nine stored patterns that best explains the 26 observed features, with a penalty on its size (ridge regression [7]), and read the two hidden features from the same mixture:", keep_next=True)
 eq("c = (A_‹O›ᵀA_‹O› + λI)^‹−1› A_‹O›ᵀ z_‹O›", 7)
 eq("ẑ_‹H› = A_‹H› c", 8)
 para(f"In words, the working sensors select a blend of stored behaviour, and the missing part of that blend is the proposed mean and standard deviation, converted back by x̂ = σẑ + μ. The nine numbers in c are [b]solved afresh for every new cue[/b]; they are not connection weights trained over epochs. λ is chosen on VAL cycles from 10^‹−4› to 10 and was {MODEL.lam:g} in all ten setups; it is needed because A_‹O›ᵀA_‹O› is nearly singular. Hidden values do not appear in (7) or (8). This mask-aware recall is our extension of the classical memories.")
@@ -434,7 +464,7 @@ figure("ieee_fig_calibration.png", "Gate calibration (seed 0, ordinary split). T
 # ------------------------------------------------------------------------------------------------ V. measured example
 h1("V. A Measured Outage: Predicted, Then Revealed")
 _e3, _e4 = EX["TS3"], EX["PS4"]
-para(f"The original hydraulic cycle contains a measured TS3. We [b]simulate its outage[/b] by withholding it, compute both proposals and the ridge decision without it, and only then reveal it. No test truth is used to generate either proposal. Table II shows held-out cycle {_e3['cycle']} (dataset cycle {_e3['id']}). A signed error is the estimate minus the measured value.", keep_next=True)
+para(f"The original hydraulic cycle contains a measured TS3. We [b]simulate its outage[/b] by withholding it, compute both proposals and the ridge decision without it, and only then reveal it. No test truth is used to generate either proposal. Table III shows held-out cycle {_e3['cycle']} (dataset cycle {_e3['id']}). A signed error is the estimate minus the measured value.", keep_next=True)
 
 
 def example_rows(E, unit):
@@ -465,14 +495,33 @@ table(rows, ["method, one sensor missing", "ordinary", "grouped", "noise 0.5"], 
 _R, _G = ML["random"], ML["grouped"]
 para(f"The order follows the theory: the correlation memory is worse than filling in the training mean because of cross-talk, the pseudo-inverse and error correction repair it, and the two readouts that use the mask are best. Paired by seed, the trained W is {_R['diff']:+.3f} from ridge on the ordinary split (better in {_R['better']} of {R.SEEDS} seeds) and {_G['diff']:+.3f} on the grouped split (better in {_G['better']} of {R.SEEDS}), small against a seed-to-seed spread of about {_R['rmse']['masked_ridge'][1]:.2f}. W therefore did learn the stored associations and performs close to, slightly worse than, ridge overall; [b]ridge remains the live estimator[/b], and we claim no decisive winner. Trained to convergence W is worse ({_R['rmse']['lms_converged'][0]:.3f} ordinary).")
 para(f"Holding out whole conditions makes both mask-aware readouts and the nearest pattern slightly worse without changing their order. With noise of 0.5 ridge is still best, but at noise {smax:g} the nearest stored pattern beats it ({ms('random', 1.0, 'nearest_prototype')[0]:.3f} against {ms('random', 1.0, 'masked_ridge')[0]:.3f}). With two missing sensors ridge scores {cell('main', 'masked_ridge', 'masked_rmse', k=2):.3f}; the trained candidate was not tested there. The test cohorts had been used before the trained candidate was added, so its comparison is exploratory.")
-h2("C. What the ACCEPT / FLAG decision achieves")
+h2("C. The error of each sensor")
+_R_, _G_ = PSN["random"], PSN["grouped"]
+_best, _worst = _R_.masked_ridge.idxmin(), _R_.masked_ridge.idxmax()
+_gworst = _G_.masked_ridge.idxmax()
+_wb = [k_ for k_ in SENS if _R_.loc[k_, "lms_selected"] < _R_.loc[k_, "masked_ridge"]]
+_nb = [k_ for k_ in SENS if _R_.loc[k_, "nearest_prototype"] < _R_.loc[k_, "masked_ridge"]]
+UNIT = {**{k_: "bar" for k_ in ("PS1", "PS2", "PS3", "PS4", "PS5", "PS6")}, "EPS1": "W", "FS1": "l/min", "FS2": "l/min", **{k_: "°C" for k_ in ("TS1", "TS2", "TS3", "TS4")}, "VS1": "mm/s"}
+SIGMA = {k_: float(MODEL.std[list(MODEL.missing_features(k_)[1])][0]) for k_ in SENS}
+table([[k_, *(f"{v_:.3f}" for v_ in (_R_.loc[k_, "masked_ridge"], _R_.loc[k_, "lms_selected"], _R_.loc[k_, "nearest_prototype"], _R_.loc[k_, "pseudo_inverse"], _G_.loc[k_, "masked_ridge"], _G_.loc[k_, "lms_selected"])), f"{SIGMA[k_]:.2g} {UNIT[k_]}"] for k_ in SENS],
+      ["sensor", "ridge", "W", "nearest", "pinv", "ridge, grp.", "W, grp.", "σ of mean"], f"Hidden-feature RMSE (standardized units) when each sensor in turn is the missing one, mean over {R.SEEDS} seeds. Columns 2 to 5: ordinary split; the next two (grp.): grouped split. Last column: TRAIN standard deviation of the sensor’s 60 s mean; a standardized error of 1 means one such deviation, so it converts the errors into the sensor’s unit.", [0.4, 0.4, 0.4, 0.45, 0.4, 0.46, 0.4, 0.52], 6.8)
+para(f"The difficulty depends strongly on the sensor. {_best} is recovered best (RMSE {_R_.loc[_best, 'masked_ridge']:.2f}) and {_worst} worst ({_R_.loc[_worst, 'masked_ridge']:.2f}); with whole conditions held out the hardest becomes {_gworst} ({_G_.loc[_gworst, 'masked_ridge']:.2f}). No method wins every sensor. W is below ridge on {len(_wb)} of 14 sensors ({', '.join(_wb)}) and the nearest stored pattern is below ridge on {len(_nb)} ({', '.join(_nb)}); the pseudo-inverse is worst on most. The averages of Table V therefore hide sensors on which the simple baseline is the better choice, and this is why the ranking of the methods is only a statement about the average.")
+h2("D. Sensitivity to design choices")
+table([[f"{q_} stored patterns" + (" (used)" if q_ == 9 else ""), f"{QSW.loc[q_, 'masked_ridge']:.3f}", f"{QSW.loc[q_, 'nearest_prototype']:.3f}"] for q_ in QSW.index] +
+      [[f"keys: {nm_}, {sp_n}", f"{KEYS[(sp_, k_, 'masked_ridge')]:.3f}", f"{KEYS[(sp_, k_, 'nearest_prototype')]:.3f}"] for sp_, sp_n in (("random", "ordinary"), ("grouped", "grouped")) for k_, nm_ in (("centroid", "k-means centroids"), ("real_cycle", "real TRAIN cycles"))],
+      ["variant", "ridge", "nearest"], "Hidden-feature RMSE (standardized units, one sensor missing, mean over 5 seeds) when one design choice is varied. The first block varies the number of stored patterns (ordinary split); the second uses real training cycles instead of k-means centroids as the stored patterns.", [1.9, 0.6, 0.6], 7.5)
+para(f"More stored patterns lower the ridge error up to 15 patterns ({QSW.loc[15, 'masked_ridge']:.3f}) and raise it again at 24 ({QSW.loc[24, 'masked_ridge']:.3f}); we kept the nine of the configuration and did not retune, because this sweep reuses the test cohort and is descriptive. Using real training cycles instead of centroids does not help ridge ({KEYS[('random', 'real_cycle', 'masked_ridge')]:.3f} against {KEYS[('random', 'centroid', 'masked_ridge')]:.3f}). The nine centroids are linearly dependent (numerical rank {R.F0['numerical_rank']}); a pseudo-inverse truncated to a rank chosen on VAL (ranks {', '.join(str(r_) for r_ in SVD_RANKS)} over the five seeds) scores {SVD_SEL:.3f} against {SVD_FULL:.3f} for the full-rank one. Added noise on the observed features raises the ridge error from {ms('random', 0.0, 'masked_ridge')[0]:.3f} to {ms('random', 1.0, 'masked_ridge')[0]:.3f} at noise 1, while the nearest stored pattern moves only from {ms('random', 0.0, 'nearest_prototype')[0]:.3f} to {ms('random', 1.0, 'nearest_prototype')[0]:.3f}: the fitted linear readouts are more sensitive to noisy cues than a plain lookup.")
+h2("E. What the ACCEPT / FLAG decision achieves")
 table([[nm, pct(aud.loc[s_, "accept_rate"], 1), f"{aud.loc[s_, 'hidden_rmse_accepted']:.3f}", f"{aud.loc[s_, 'hidden_rmse_flagged']:.3f}", pct(PASS_RUN[s_])] for s_, nm in (("random", "ordinary"), ("grouped", "grouped"))],
       ["split", "ACCEPT", "RMSE accepted", "RMSE flagged", "large errors accepted"], f"Runtime decision of the live method, one sensor missing, no noise, mean over {R.SEEDS} seeds. A large error is a case with hidden-feature RMSE above {R.CFG['gate']['bad_case_rmse']:g}.", [0.65, 0.55, 0.72, 0.72, 0.72], 7.5)
 para(f"About four outages in five are offered, and offered proposals are clearly more accurate than flagged ones. The failure that remains is important. On the ordinary split {LG['random']['bad']} of {LG['random']['n']:,} cases ({LG['random']['bad'] / LG['random']['n']:.1%}) have a large error. The gate alone lets about {pct(PASS_GATE)} of them pass (mean of the five per-seed shares; pooled, {PASS_POOLED_N} of {LG['random']['bad']}), and the runtime ACCEPT, with all checks, {pct(PASS_RUN['random'])}. The score measures familiarity, not guaranteed accuracy: its rank correlation with the error is only {G('random', 'masked_ridge', 'spearman'):.2f}. An ACCEPT is a reason to consider a value, not a proof that it is right.")
-h2("D. PS4 and the assumed pressure floor")
-para(f"PS4 reads exactly zero in {PS4['n_zero']:,} of {PS4['n_cycles']:,} cycles ({pct(PS4['share_zero'])}), so its outage is a choice between two very different states, and the accepted ridge error is {PS4['cells']['zero_accepted']['rmse']:.2f} when the true value is zero but {PS4['cells']['nonzero_accepted']['rmse']:.2f} when it is not. The FLAG of Table III shows the decision layer catching such a case, not solving it.")
+table([[f"{int(c_ * 100)}%", f"{RCV.loc[c_, 'rmse_score_order']:.3f}", f"{RCV.loc[c_, 'rmse_oracle_order']:.3f}"] for c_ in (0.5, 0.7, 0.8, 0.9, 1.0)],
+      ["outages kept", "ordered by gate score", "ordered by true error"], f"Error against coverage for the live method (ordinary split, one sensor missing, mean over {R.SEEDS} seeds, standardized units): the most familiar cues are kept first. The last column orders by the true error, which is unknown in operation; it is a bound, not a method.", [0.9, 1.0, 1.0], 7.5)
+para(f"Keeping all outages gives the pooled error {RCV.loc[1.0, 'rmse_score_order']:.3f}. Keeping the 70 % with the best gate score lowers it to {RCV.loc[0.7, 'rmse_score_order']:.3f}, whereas ordering by the true error would reach {RCV.loc[0.7, 'rmse_oracle_order']:.3f}. The gate therefore captures a real part of the possible gain but not most of it, and it stops helping beyond about 70 % coverage.")
+h2("F. PS4 and the assumed pressure floor")
+para(f"PS4 reads exactly zero in {PS4['n_zero']:,} of {PS4['n_cycles']:,} cycles ({pct(PS4['share_zero'])}), so its outage is a choice between two very different states, and the accepted ridge error is {PS4['cells']['zero_accepted']['rmse']:.2f} when the true value is zero but {PS4['cells']['nonzero_accepted']['rmse']:.2f} when it is not. The FLAG of Table IV shows the decision layer catching such a case, not solving it.")
 para(f"[b]A post-hoc, assumption-based screen on pressure means (exploratory).[/b] Test outcomes showed negative PS4 estimates ({NM['random']['negative_mean']} of {NM['random']['n']:,} ordinary cases, {NM['random']['negative_mean_accept_before_floor_check']} of them ACCEPTed). We then added decision policy validity-v2+assumed-pressure-floor, which FLAGs a pressure mean below −1.01325 bar, the perfect vacuum for a gauge sensor at standard atmosphere. The documentation states neither PS4’s range nor its reference, so this is an assumption and not a physical limit. It moves {MOVED['random']} ordinary and {MOVED['grouped']} grouped cases, all PS4, from ACCEPT to FLAG. Negative estimates above the floor are still ACCEPTed ({NM['random']['negative_mean_accept_after_floor_check']} ordinary, {NM['grouped']['negative_mean_accept_after_floor_check']} grouped), so for now an ACCEPT does not mean a plausible pressure.")
-h2("E. What we built and what it achieved")
+h2("G. What we built and what it achieved")
 bullet("[b]Built:[/b] an associative memory of nine measured sensor patterns, a live mask-aware recall, an error-correction-trained 2×26 readout per sensor as a tested candidate, a validity-and-familiarity ACCEPT / FLAG layer and an offline compute-then-reveal demonstration.")
 bullet(f"[b]Recovery[/b] (one missing sensor, standardized RMSE, {R.SEEDS} seeds, ordinary / grouped): ridge {f3(_R['rmse']['masked_ridge'][0])} / {f3(_G['rmse']['masked_ridge'][0])}, trained W {f3(_R['rmse']['lms_selected'][0])} / {f3(_G['rmse']['lms_selected'][0])}, nearest pattern {f3(ms('random', 0.0, 'nearest_prototype')[0])} / {f3(ms('grouped', 0.0, 'nearest_prototype')[0])}, pseudo-inverse {f3(ms('random', 0.0, 'pseudo_inverse')[0])} / {f3(ms('grouped', 0.0, 'pseudo_inverse')[0])}.")
 bullet(f"[b]Supervision:[/b] {pct(aud.loc['random', 'accept_rate'])} of ordinary-split outages accepted; standardized RMSE {aud.loc['random', 'hidden_rmse_accepted']:.2f} accepted against {aud.loc['random', 'hidden_rmse_flagged']:.2f} flagged; about {pct(PASS_GATE)} of large errors still pass the gate.")
@@ -481,6 +530,7 @@ bullet(f"[b]Computation:[/b] a median of {LAT_INF:.2f} ms for the recovery call 
 
 # ------------------------------------------------------------------------------------------------ VII. limitations and conclusion
 h1("VII. Limitations and Conclusion")
+para(f"[b]Why linear memories, and how W compares with ridge.[/b] With nine stored patterns and 28 features, a readout with 52 weights per missing sensor is what the stored associations can support; we did not test networks with nonlinear hidden layers and make no claim about them. For the same mask W and ridge are two linear readouts of the same stored patterns. On TEST cues their predictions differ by an RMS of {EQV['rms_prediction_difference_lms_vs_ridge_k1']:.3f}, about {EQV['rms_prediction_difference_lms_vs_ridge_k1'] / EQV['rms_ridge_k1_prediction']:.0%} of the RMS size of the ridge prediction ({EQV['rms_ridge_k1_prediction']:.3f}). W fits the nine stored associations with error {EQV['stored_association_error_lms_selected']:.3f} against {EQV['stored_association_error_ridge_all']:.3f} for ridge, and trained to convergence it fits them almost exactly ({EQV['stored_association_error_lms_converged']:.3f}) but then recovers held-out sensors worse ({_R['rmse']['lms_converged'][0]:.3f}). Early stopping on validation cycles is what keeps the trained weights useful; ridge reaches a similar solution through its penalty, without epochs.")
 para("The dataset has no original missing readings, so outages are simulated on clean cycles of one laboratory rig, and the identity of the missing sensor is supplied. Only 60 s statistics are reconstructed, not waveforms. Five seeds share test cycles and the PS4 example was chosen from test outcomes. The gate can accept wrong estimates, the valid range of PS4 is not established, and no closed loop, plant model, actuator command or real sensor failure was tested. A non-finite observed reading or more than two missing sensors gives FLAG and a malformed call raises an error; automated tests cover these paths and check that hidden values and TEST cycles cannot change a proposal.")
 para("Within these limits, a small linear neural memory reconstructs a missing hydraulic sensor from the others better, without added noise, than the simple and classical baselines tested, and a familiarity gate separates better proposals from worse ones. Error-correction learning produced a readout close to, but not better than, the mask-aware recall that stays live. For a control system the result is a supervisory building block: a proposed value with an explicit warning. Turning it into a supervisory function needs real failure data, established sensor ranges and a closed-loop study.")
 
@@ -496,7 +546,11 @@ para("[b]Data and code.[/b] UCI dataset 447 (Helwig, Pignanelli, Schütze; CC BY
 h1("References")
 refs = ["N. Helwig, E. Pignanelli, and A. Schütze, “Condition monitoring of a complex hydraulic system using multivariate statistics,” in Proc. IEEE I2MTC, Pisa, Italy, 2015, doi: 10.1109/I2MTC.2015.7151267.",
         "“Condition monitoring of hydraulic systems,” UCI Machine Learning Repository, dataset 447. [Online]. Available: https://archive.ics.uci.edu/dataset/447",
-        "D. L. Mattern, L. C. Jaw, T.-H. Guo, R. Graham, and W. McCoy, “Using neural networks for sensor validation,” NASA Tech. Memo. NASA/TM-1998-208483, AIAA Paper 98-3547, Jul. 1998. [Online]. Available: https://ntrs.nasa.gov/citations/19980209658"]
+        "D. L. Mattern, L. C. Jaw, T.-H. Guo, R. Graham, and W. McCoy, “Using neural networks for sensor validation,” NASA Tech. Memo. NASA/TM-1998-208483, AIAA Paper 98-3547, Jul. 1998. [Online]. Available: https://ntrs.nasa.gov/citations/19980209658",
+        "T. Kohonen, Associative Memory: A System-Theoretical Approach. Berlin, Germany: Springer-Verlag, 1977.",
+        "R. Penrose, “A generalized inverse for matrices,” Proc. Cambridge Philos. Soc., vol. 51, no. 3, pp. 406–413, 1955.",
+        "B. Widrow and M. E. Hoff, “Adaptive switching circuits,” in IRE WESCON Conv. Rec., part 4, 1960, pp. 96–104.",
+        "A. E. Hoerl and R. W. Kennard, “Ridge regression: Biased estimation for nonorthogonal problems,” Technometrics, vol. 12, no. 1, pp. 55–67, 1970."]
 for i_, ref in enumerate(refs, 1):
     p = doc.add_paragraph()
     p.paragraph_format.left_indent = Inches(0.25)
