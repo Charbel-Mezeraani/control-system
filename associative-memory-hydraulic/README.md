@@ -10,9 +10,7 @@ not a tested real-time controller and not a claim about deployed reliability. An
 ## Current project status
 
 Code, results, report and slides are regenerated from one source tree (Python 3.12.10, NumPy 2.4.6, pandas 2.3.3, scikit-learn 1.7.2, Matplotlib 3.10.0; the exact environment is in
-[requirements-tested.txt](requirements-tested.txt)): 176 tests pass. The headline table of the earlier saved run is reproduced exactly (`summary.csv`, 222 rows, difference 0.0).
-The QA blockers are addressed (see "QA status" in [PROJECT_STATUS_AND_NEXT_STEPS.md](PROJECT_STATUS_AND_NEXT_STEPS.md)); two added experiments were specified in [EXPERIMENT_PLAN.md](EXPERIMENT_PLAN.md)
-before their scores existed.
+[requirements-tested.txt](requirements-tested.txt)). The headline benchmark table reproduces the earlier saved run exactly (`summary.csv`, 222 rows, maximum difference 0.0).
 
 ## What is here
 
@@ -24,8 +22,7 @@ before their scores existed.
 | `src/data.py`, `src/prepare.py` | feature extraction, leakage-safe splits, scaler, stored signatures (centroids, or nearest real training cycles), simulated faults |
 | `src/evaluate.py`, `src/figures.py` | experiments and figures |
 | `config.json` | the fixed experiment configuration (a documented protocol, not a pre-registration; see its `protocol_note`) |
-| `EXPERIMENT_PLAN.md` | the written design of the gate and key-choice experiments, dated before their scores existed |
-| `project_meta.json` | names, date, contributions: the one place the authors fill in (an AI statement is optional and only printed if added) |
+| `project_meta.json` | Author names and submission date |
 | `run_all.py` | one command that regenerates every number and figure |
 | `src/recovery.py` | **runtime recovery API**: `recover(model, x_physical, missing)` returns the ridge estimate in physical units (mean and std), the repaired vector (observed readings copied through), ACCEPT/FLAG, score, threshold and model identity; bad inputs raise or FLAG, never a silent ACCEPT |
 | `src/masked_learning.py`, `src/masked_learning_experiment.py`, `results/masked_learning_*.csv` | **tested comparison**: the error-correction rule learns a 2 × 26 observed → hidden readout per one-sensor mask from the stored TRAIN keys (learning rate and stopping epoch chosen on validation cycles); `recovery.py::learned_estimate` applies the stored weights to the same masked cue, and the demo shows that estimate before the reveal beside the ridge, labelled a tested candidate with no ACCEPT/FLAG decision; the five-seed comparison is exploratory (reused test cohorts). **Ridge stays the live estimator**; `recover()` and its ACCEPT/FLAG decision do not use the readouts |
@@ -34,12 +31,11 @@ before their scores existed.
 | `demo/offline_demo.py` | static fallback: prints the saved values of one held-out case (no data, no training, no internet) |
 | `tests/` | the test suite (mathematics, no leakage, identical validation cues, gate score and threshold, real-cycle keys, fair corruption, reproducibility) |
 | `results/` | `results.json`, `summary.csv`, `paired.csv`, `raw_records.csv`, `svd_cutoff.csv`, `gate_*.csv`, `key_choice_main.csv`, `demo_case.json`, `demo_transcript_*.txt`, `figures/` (generated) |
-| `TECHNICAL_DEFENSE_GUIDE.md` | **study guide for the oral defense** (outside the report): code map, symbols, every method step by step, a numerical trace, design choices and failures, 35 likely questions with answers, a 15-minute two-speaker route; `tests/test_defense_guide.py` keeps it consistent with the code and results |
 | `report/walkthrough.py`, `src/gate_calibration.py` | the step-by-step trace of one cycle (asserted equal to `recover()`), and the gate-threshold calibration record with its no-leakage checks (`results/gate_calibration.json`) |
 | `src/negative_mean_check.py` | **post-hoc, exploratory** diagnostic of negative estimated MEANS (PS4 only), under decision policy `validity-v1` (before) and `validity-v2+assumed-pressure-floor` (after), by band; writes `results/negative_mean_diagnostic.json`. The v2 floor, −1.01325 bar, is an **assumption** (a gauge sensor at standard atmosphere), not a guaranteed limit: the dataset does not say whether PS4 is gauge or absolute, and estimates between the floor and 0 still receive ACCEPT (131 ordinary, 71 grouped). `model_id` identifies the stored model only; `RecoveryResult.policy` names the decision rules |
 | `src/ps4_zero_state.py` | why PS4 is the hardest sensor: it reads exactly zero (mean and std) in 56% of cycles, tied to the cooler condition; writes `results/ps4_zero_state.json` |
-| `report/build_report.py`, `report/report.docx`, `report/report.pdf` | **the submission report**: two-column IEEE-style, eight-page limit (currently 5 pages): architecture figure, construction and error-correction learning of the memory (with the learning curves), a new outage, a measured TS3 / PS4 example with both estimates and errors, and the five-seed results. Numbers come from `results/` via `report/claims.py`, `report/livenums.py` and the saved bundle; figures from `report/ieee_figures.py`. Export the PDF from the DOCX with Word |
-| `slides/build_slides.py`, `slides/presentation ai based.pptx`, `slides/navy_figures.py`, `slides/navykit.py` | **the main talk (navy theme)**: 11 slides in a fixed order (title, problem, solution, architecture, classical memories, mask-aware reconstruction, decision logic, simulation protocol, live demo, evidence and failure, conclusion), planned 10:00 inside a 12:00 limit; slides 4–7 are the technical center; speaker notes carry timings and an A/B split. The earlier light version is `slides/build_slides_light.py` → `slides/presentation.pptx` (with `slide_figures.py`, `slidekit.py`) |
+| `report/build_report.py`, [Word report](report/report.docx), [IEEE PDF](report/report.pdf) | **the submission report**: two-column IEEE-style, eight-page limit (currently 5 pages): architecture figure, construction and error-correction learning of the memory (with the learning curves), a new outage, a measured TS3 / PS4 example with both estimates and errors, and the five-seed results. Numbers come from `results/` via `report/claims.py`, `report/livenums.py` and the saved bundle; figures from `report/ieee_figures.py`. Export the PDF from the DOCX with Word |
+| `slides/build_slides.py`, [main presentation](slides/presentation%20ai%20based.pptx), `slides/navy_figures.py`, `slides/navykit.py` | **the main talk (navy theme)**: 11 slides in a fixed order (title, problem, solution, architecture, classical memories, mask-aware reconstruction, decision logic, simulation protocol, live demo, evidence and failure, conclusion), planned 10:00 inside a 12:00 limit; slides 4–7 are the technical center; speaker notes carry timings and an A/B split. The earlier light version is `slides/build_slides_light.py` → `slides/presentation.pptx` (with `slide_figures.py`, `slidekit.py`) |
 | `slides/build_backup.py`, `slides/presentation_backup.pptx` | the **technical backup** as a separate deck (ridge derivation, gate numbers, PS4 and the assumed pressure floor, worked examples, sweeps, numerical rank, grouped split, real-cycle keys, limits, reproducibility, data overview) |
 
 ## Run it
@@ -68,7 +64,7 @@ python src/ps4_zero_state.py                    # the PS4 zero-state analysis (a
 python report/ieee_figures.py                   # the report's column-width figures
 python report/build_report.py                    # report.docx (then export to PDF and count the pages)
 python slides/navy_figures.py                   # navy slide diagrams and charts
-python slides/build_slides.py                   # presentation ai based.pptx (11 main slides)
+python slides/build_slides.py                   # main presentation (11 slides)
 python slides/build_backup.py                   # presentation_backup.pptx (technical backup)
 ```
 `-I` runs Python in isolated mode, which ignores user-site packages: install the requirements into the active environment (a virtual environment), not with `pip install --user`. The zip's SHA-256 we used is
@@ -93,7 +89,7 @@ A second comparison replaces the nine centroids by the nearest nine real trainin
 - The gate separates accepted from flagged cases on average but ranks individual cases weakly, gives almost no assurance for PS4 (PS4 reads exactly zero in 56% of cycles, 0% at full cooler efficiency; accepted ridge errors are 0.32 when the truth is zero and 0.91 when it is not, see `results/ps4_zero_state.json`), and cannot tell noise from unfamiliarity.
 - Numbers that depend on rounding (the computed pseudo-inverse residual, the condition number) change in later digits with the library versions.
 
-## Authors and contributions
+## Authors and data credit
 
-Names and the submission date are in [project_meta.json](project_meta.json). An AI-assistance statement is optional: the documents print none unless you add an `ai_assistance_statement` string to that file. Both authors must be able to explain every equation and result. Data credit: the dataset's measurement paper is Helwig, Pignanelli and Schütze (I2MTC 2015,
+Names and the submission date are in [project_meta.json](project_meta.json). The dataset’s measurement paper is Helwig, Pignanelli and Schütze (I2MTC 2015,
 doi 10.1109/I2MTC.2015.7151267); the sensor-fault paper listed in its documentation is Helwig and Schütze (SENSOR 2015, D8.1) and is context only.
