@@ -1,6 +1,6 @@
 """Column-width figures for the eight-page IEEE-style report (8.6 cm wide, 7 pt text), drawn from results/ only. Run: python report/ieee_figures.py
 
-ieee_fig1_system.png   one system diagram
+ieee_fig1_architecture.png   the neural-memory architecture (before use, run time, offline reveal)
 ieee_fig2_main.png     hidden-feature error of the six methods, ordinary and grouped split
 ieee_fig3_gate.png     risk-coverage of the gate (mask-aware ridge) and accepted-vs-flagged error per sensor
 ieee_fig4_live.png     the accepted (TS3) and flagged (PS4) live examples, every method on the same cue
@@ -33,43 +33,101 @@ def _save(fig, name):
     plt.close(fig)
 
 
-def system():
-    """The recovery chain of Fig. 1: ten numbered blocks, what each is fitted on, which are simulation or evaluation only."""
-    fig, ax = plt.subplots(figsize=(W, 5.15))
-    ax.set_xlim(0, 10)
-    ax.set_ylim(-0.1, 15.2)
+def architecture():
+    """Fig. 1: the neural-memory architecture, full text width: (a) what is built before use, (b) one known outage at run time, (c) the offline reveal. Drawn 1:1 (7.2 in), so point sizes are print sizes."""
+    FW, FH = 7.2, 5.05
+    PUR, PALE, TRAINF, ORF = "#5b3f9e", "#eef4fb", "#f1ecfa", "#fdf1e8"
+    fig = plt.figure(figsize=(FW, FH))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, FW)
+    ax.set_ylim(0, FH)
     ax.axis("off")
-    GREYF = "#eef0f3"
 
-    def box(x, y, w, h, title, detail, fc=LIGHT, ec=BLUE, ls="-", tcolor=INK):
-        ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.16", fc=fc, ec=ec, lw=0.9, ls=ls))
-        ax.text(x + 0.18, y + h - 0.2, title, ha="left", va="top", fontsize=6.3, fontweight="bold", color=tcolor)
-        ax.text(x + 0.18, y + h - 0.2 - 0.52, detail, ha="left", va="top", fontsize=5.8, linespacing=1.12, color=tcolor)
+    def panel(y0, y1, title, fc, ec, ls="-"):
+        ax.add_patch(FancyBboxPatch((0.03, y0), FW - 0.06, y1 - y0, boxstyle="round,pad=0,rounding_size=0.08", fc=fc, ec=ec, lw=0.9, ls=ls))
+        ax.text(0.12, y1 - 0.07, title, ha="left", va="top", fontsize=8.2, fontweight="bold", color=INK)
 
-    def arrow(x0, y0, x1, y1, ls="-", color=INK):
-        ax.annotate("", xy=(x1, y1), xytext=(x0, y0), arrowprops=dict(arrowstyle="-|>", lw=0.8, color=color, ls=ls, shrinkA=0, shrinkB=0, mutation_scale=6.5))
+    def box(x, y, w, h, text, ec=BLUE, fc="white", ls="-", fs=7.2, tc=INK, lw=1.0, bold_first=True):
+        ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=0.06", fc=fc, ec=ec, lw=lw, ls=ls))
+        lines = text.split("\n")
+        step = fs * 1.28 / 72
+        top = y + h / 2 + step * (len(lines) - 1) / 2
+        for i, t in enumerate(lines):
+            ax.text(x + w / 2, top - i * step, t, ha="center", va="center", fontsize=fs, color=tc, fontweight="bold" if (bold_first and i == 0) else "normal")
 
-    box(0.1, 13.75, 9.8, 1.35, "Measured 60 s cycle (UCI, 2,205 cycles)", "raw samples of 14 sensors: 60 to 6000 values each", fc="white", ec=MUTED)
-    box(0.1, 12.05, 9.8, 1.4, "1  Feature preparation", "mean and std per sensor  →  x: 28 numbers", fc=GREYF, ec=MUTED)
-    box(0.1, 10.0, 9.8, 1.75, "2  Outage and mask (SIMULATED here)", "sensor S is known to be missing: x_H := NaN\n(H = its mean and std; O = all other features)", fc="white", ec=ORANGE)
-    box(0.1, 8.3, 9.8, 1.4, "3  Standardize (scaler fitted on TRAIN cycles)", "z_O = (x_O − μ_O) / σ_O,  observed only", fc=LIGHT)
-    box(0.1, 4.95, 4.7, 3.0, "4  Stored memory", "A: 9 unit keys, P: 9 patterns\n(k-means of TRAIN cycles,\n3 per pump state)\nλ, τ chosen on VAL cycles\nChapter 2 memory, B = A", fc=LIGHT)
-    box(5.2, 4.95, 4.7, 3.0, "8  Gate (observed cue)", "s = RMS distance of z_O\nto nearest pattern in P,\nobserved coordinates only;\npass if s ≤ τ, with τ =\n80% quantile of VAL scores", fc=LIGHT)
-    box(0.1, 1.75, 4.7, 2.95, "5–7  Estimate and check", "c = (A_OᵀA_O+λI)⁻¹A_Oᵀz_O\nz_H = A_H c\nx_H = σ_H z_H + μ_H\nobserved readings kept\nfinite, std ≥ 0, ≤ 2 missing", fc=LIGHT)
-    box(5.2, 1.75, 4.7, 2.95, "9  ACCEPT or FLAG", "ACCEPT only if all validity\nchecks pass and s ≤ τ;\nelse FLAG, with reasons.\nA proposal, never a repair.", fc=BLUE, ec=BLUE, tcolor="white")
-    box(0.1, 0.0, 4.7, 1.35, "Supervisory system", "proposed; NOT built", fc="white", ec=MUTED, ls="--")
-    box(5.2, 0.0, 4.7, 1.35, "10  Reveal (evaluation)", "measured x_H, afterwards", fc="white", ec=ORANGE)
-    for x0, y0, x1, y1 in ((5, 13.75, 5, 13.45), (5, 12.05, 5, 11.75), (5, 10.0, 5, 9.7)):
-        arrow(x0, y0, x1, y1)
-    arrow(2.4, 8.3, 2.4, 7.95)
-    arrow(7.6, 8.3, 7.6, 7.95)
-    arrow(2.4, 4.95, 2.4, 4.7)
-    arrow(7.6, 4.95, 7.6, 4.7)
-    arrow(4.8, 3.2, 5.2, 3.2)
-    arrow(4.8, 6.45, 5.2, 6.45, ls="--", color=MUTED)
-    arrow(7.6, 1.75, 7.6, 1.35)
-    ax.annotate("", xy=(3.2, 1.35), xytext=(5.9, 1.75), arrowprops=dict(arrowstyle="-|>", lw=0.8, color=MUTED, ls="--", connectionstyle="arc3,rad=-0.25", shrinkA=0, shrinkB=0, mutation_scale=6.5))
-    _save(fig, "ieee_fig1_system.png")
+    def arrow(x0, y0, x1, y1, color=INK, ls="-", lw=1.0):
+        ax.annotate("", xy=(x1, y1), xytext=(x0, y0), arrowprops=dict(arrowstyle="-|>", lw=lw, color=color, ls=ls, shrinkA=0, shrinkB=0, mutation_scale=8))
+
+    def line(xs, ys, color=INK, ls="-", lw=1.0):
+        ax.plot(xs, ys, color=color, ls=ls, lw=lw, solid_capstyle="butt")
+
+    # ---------------------------------------------------------------- (a) before use
+    panel(3.17, 5.02, "(a) BEFORE USE: built once from measured cycles (TRAIN fits, VAL chooses settings)", PALE, BLUE)
+    box(0.12, 3.35, 1.32, 1.35, "TRAIN cycles\n14 sensors, each\n60 s mean and std\n= 28 features\nfit scaler μ, σ", ec=MUTED)
+    box(1.64, 3.35, 1.40, 1.35, "")
+    ax.text(2.34, 4.57, "9 stored patterns", ha="center", va="center", fontsize=7.4, fontweight="bold")
+    for j in range(9):                                                   # nine columns = nine patterns (not neurons, not layers)
+        x = 1.80 + j * 0.122
+        for i in range(7):
+            ax.add_patch(plt.Rectangle((x, 3.80 + i * 0.082), 0.095, 0.07, fc=["#9fc3e6", "#4f86c0", "#cfe0f3"][(i * 3 + j * 5) % 3], ec="none"))
+    ax.text(2.34, 3.68, "A: 28 × 9 (unit columns)", ha="center", va="center", fontsize=7)
+    ax.text(2.34, 3.50, "k-means, 3 per pump state", ha="center", va="center", fontsize=6.5, color=MUTED)
+    box(3.30, 4.18, 2.30, 0.56, "LIVE memory: store A itself\nchoose ridge penalty λ by VAL error", ec=BLUE, lw=1.6)
+    box(3.30, 3.25, 2.30, 0.82, "TRAINED candidate (one W per sensor)\nsplit each pattern: 26 observed → 2 hidden\nerror correction learns W (2 × 26)\nchoose η and stopping epoch by VAL error", ec=PUR, fc=TRAINF, fs=6.6)
+    box(5.80, 3.35, 1.30, 1.35, "Gate threshold τ\n80% quantile of\nVAL scores from\nobserved cues only;\nno hidden value\nis used", ec=ORANGE)
+    arrow(1.44, 4.02, 1.64, 4.02)
+    line([3.04, 3.17], [4.02, 4.02])
+    line([3.17, 3.17], [3.66, 4.46])
+    arrow(3.17, 4.46, 3.30, 4.46)
+    arrow(3.17, 3.66, 3.30, 3.66, color=PUR)
+
+    # ---------------------------------------------------------------- (b) one known outage
+    panel(0.93, 3.09, "(b) ONE KNOWN SENSOR OUTAGE (run time): nothing is trained here", "white", INK)
+    box(0.12, 1.30, 1.28, 1.36, "Same observed cue\n13 working sensors\n× (mean, std)\n= 26 inputs $\\mathregular{z_O}$\nmask: which sensor\nis missing", ec=INK)
+    # branch A
+    ax.text(1.66, 2.76, "A) LIVE mask-aware memory", ha="left", va="center", fontsize=7.4, color=BLUE, fontweight="bold")
+    box(1.66, 2.02, 1.72, 0.62, "match $\\mathregular{z_O}$ to the 9 patterns:\nsolve for c (9 coefficients)\n$\\mathregular{c = (A_O^TA_O + \\lambda I)^{-1}A_O^Tz_O}$", ec=BLUE, lw=1.6, fs=6.7, bold_first=False)
+    box(3.57, 2.02, 1.22, 0.62, "$\\mathregular{\\hat{z}_H = A_H\\,c}$\n2 outputs:\nmean and std", ec=BLUE, lw=1.6, fs=7)
+    box(4.99, 2.02, 1.08, 0.62, "validity checks\nand gate on $\\mathregular{z_O}$:\ns ≤ τ ?", ec=ORANGE, fs=7, bold_first=False)
+    box(6.27, 2.02, 0.83, 0.62, "ACCEPT\nor FLAG", ec=BLUE, fc=BLUE, tc="white", fs=8.2)
+    ax.texts[-1].set_fontweight("bold")
+    arrow(1.40, 2.33, 1.66, 2.33, color=BLUE, lw=1.6)
+    arrow(3.38, 2.33, 3.57, 2.33, color=BLUE, lw=1.6)
+    arrow(4.79, 2.33, 4.99, 2.33, color=BLUE, lw=1.6)
+    arrow(6.07, 2.33, 6.27, 2.33, color=BLUE, lw=1.6)
+    # branch B
+    ax.text(1.66, 1.82, "B) TRAINED neural-memory candidate", ha="left", va="center", fontsize=7.4, color=PUR, fontweight="bold")
+    box(1.66, 1.12, 1.72, 0.58, "apply the stored W (2 × 26),\nfixed at run time\n$\\mathregular{\\hat{z}_H = W\\,z_O}$", ec=PUR, fc=TRAINF, ls="--", fs=6.9, bold_first=False)
+    box(3.57, 1.12, 1.22, 0.58, "2 outputs:\nmean and std\n(no ACCEPT/FLAG)", ec=PUR, fc=TRAINF, ls="--", fs=7)
+    arrow(1.40, 1.41, 1.66, 1.41, color=PUR, ls="--", lw=1.4)
+    arrow(3.38, 1.41, 3.57, 1.41, color=PUR, ls="--", lw=1.4)
+    # inset: what W is, as a neural layer
+    ax.add_patch(FancyBboxPatch((5.05, 1.02), 2.05, 0.92, boxstyle="round,pad=0,rounding_size=0.06", fc="white", ec=MUTED, lw=0.8, ls=":"))
+    ax.text(6.075, 1.85, "W as a LINEAR 26-to-2 layer", ha="center", va="center", fontsize=6.6, fontweight="bold", color=PUR)
+    ins = [(5.62, y) for y in (1.69, 1.56, 1.43, 1.19)]
+    outs = [(6.55, 1.56), (6.55, 1.31)]
+    for xi, yi in ins:
+        for xo, yo in outs:
+            ax.plot([xi, xo], [yi, yo], color=PUR, lw=0.5, alpha=0.55, zorder=2)
+    for xy in ins + outs:
+        ax.add_patch(plt.Circle(xy, 0.045, fc="white", ec=PUR, lw=1.0, zorder=3))
+    ax.text(5.62, 1.31, "⋮", ha="center", va="center", fontsize=8, color=PUR)
+    ax.text(5.30, 1.44, "26\ninputs", ha="center", va="center", fontsize=6.4)
+    ax.text(6.86, 1.44, "2\noutputs", ha="center", va="center", fontsize=6.4)
+    ax.text(6.075, 1.09, "no hidden layer, no nonlinearity", ha="center", va="center", fontsize=6.2, color=MUTED)
+
+    # ---------------------------------------------------------------- (c) offline evaluation
+    panel(0.03, 0.85, "(c) OFFLINE EVALUATION ONLY (simulated outage)", ORF, ORANGE, ls="--")
+    box(0.12, 0.12, 2.35, 0.42, "withheld measured value of the\nhidden sensor: mean and std", ec=ORANGE, fs=7, bold_first=False)
+    box(3.62, 0.12, 3.40, 0.42, "reveal, after both proposals and the decision: signed error\n(estimate − measured) and standardized RMSE of BOTH", ec=ORANGE, fs=7, bold_first=False)
+    arrow(2.47, 0.33, 3.62, 0.33, color=ORANGE, lw=1.3)
+    arrow(4.18, 1.12, 4.18, 0.54, color=ORANGE, ls="--")
+    line([4.79, 4.92], [2.14, 2.14], color=ORANGE, ls="--")
+    line([4.92, 4.92], [2.14, 0.70], color=ORANGE, ls="--")
+    line([4.92, 4.60], [0.70, 0.70], color=ORANGE, ls="--")
+    arrow(4.60, 0.70, 4.60, 0.54, color=ORANGE, ls="--")
+    fig.savefig(OUT / "ieee_fig1_architecture.png", dpi=300, facecolor="white")
+    plt.close(fig)
 
 
 def calibration():
@@ -236,34 +294,60 @@ def course():
 
 
 def masked_curve():
-    """Exploratory: the learned masked error-correction readout for one mask (TS3 hidden, seed 0, ordinary split): validation RMSE and training error against the epoch, with ridge as a reference."""
+    """Learning of the trained W. Top two panels: ONE illustrative mask (TS3 hidden, seed 0, ordinary split), every epoch. Bottom panel: the quantity that actually selected the stopping epoch, the
+    validation error pooled over all 14 one-sensor masks and noise 0 and 0.5 (same seed and split), at the pre-fixed grid of epochs."""
     c = pd.read_csv(ROOT / "results" / "masked_learning_curve.csv")
-    c = c[c.epoch >= 1]
-    sel = float(c.selected_epochs.iloc[0])
-    fig, ax = plt.subplots(figsize=(W, 2.05))
-    ax.semilogx(c.epoch, c.val_rmse, color=BLUE, lw=1.3, label="learned readout, validation RMSE")
-    ax.axhline(float(c.val_rmse_ridge_k1.iloc[0]), color=ORANGE, lw=1.0, ls="--", label="mask-aware ridge")
-    ax.axhline(float(c.val_rmse_pinv_interpolant.iloc[0]), color=GREY, lw=0.9, ls=":", label=r"interpolant $A_H A_O^{+}$")
-    ax.axvline(sel, color=MUTED, lw=0.6)
-    ax.set_ylim(1.0, 1.31)
-    ax.text(sel * 0.9, 1.012, "epoch %d chosen" % sel, fontsize=5.4, color=MUTED, va="bottom", ha="right", rotation=90)
-    ax.set_xlabel("epoch (learning rate %.1f)" % float(c.eta.iloc[0]))
-    ax.set_ylabel("validation RMSE, TS3 hidden")
-    ax2 = ax.twinx()
-    ax2.semilogx(c.epoch, c.train_error, color="#5a8f3d", lw=0.9, label=r"stored-pair error $\|A_H - W A_O\|$ (right)")
-    ax2.set_ylabel("stored-pair error", color="#5a8f3d")
-    ax2.set_ylim(0, 0.9)
-    ax2.tick_params(axis="y", colors="#5a8f3d")
-    ax2.spines["right"].set_visible(True)
-    h1, l1 = ax.get_legend_handles_labels()
-    h2, l2 = ax2.get_legend_handles_labels()
-    ax.legend(h1 + h2, l1 + l2, frameon=False, fontsize=5.4, loc="upper right", handlelength=1.4, ncol=1)
-    ax.grid(color=GRID, lw=0.4)
+    g = pd.read_csv(ROOT / "results" / "masked_learning_validation_grid.csv")
+    sel = int(c.selected_epochs.iloc[0])
+    eta = float(c.eta.iloc[0])
+    g = g[(g.seed == 0) & (g.split == "random") & (g.eta == eta)].sort_values("epochs")
+    sel_row = pd.read_csv(ROOT / "results" / "masked_learning_selection.csv")
+    ridge_pooled = float(sel_row[(sel_row.seed == 0) & (sel_row.split == "random")].val_rmse_ridge_k1.iloc[0])
+    assert int(g.epochs.iloc[int(np.argmin(g.val_rmse.values))]) == sel
+    fig, (a, b, d) = plt.subplots(3, 1, figsize=(W, 4.25), sharex=True, gridspec_kw={"hspace": 0.42})
+    for ax in (a, b, d):
+        ax.set_xscale("symlog", linthresh=1, linscale=0.45)
+        ax.axvline(sel, color=ORANGE, lw=0.9)
+        ax.grid(color=GRID, lw=0.4)
+        ax.tick_params(labelsize=7)
+
+    def mark(ax, x, y, text, dx, dy, color):
+        ax.plot([x], [y], "o", ms=3.6, color=color)
+        ax.annotate(text, (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=6.6, color=color, fontweight="bold")
+
+    GREEN, PUR = "#3f7a2a", "#5b3f9e"
+    a.plot(c.epoch, c.train_error, color=GREEN, lw=1.5)
+    for e, dx, dy in ((0, 6, -2), (sel, 5, 7), (2000, -20, 8)):
+        v = float(c[c.epoch == e].train_error.iloc[0])
+        mark(a, e, v, f"{v:.3f}", dx, dy, GREEN)
+    a.set_ylim(0, 0.72)
+    a.set_title(r"(a) TS3 mask: error on the 9 stored pairs $\mathregular{\Vert A_H - W A_O\Vert}$", fontsize=7, loc="left")
+    b.plot(c.epoch, c.val_rmse, color=BLUE, lw=1.5)
+    b.axhline(float(c.val_rmse_ridge_k1.iloc[0]), color=MUTED, lw=0.9, ls="--")
+    b.text(0.02, float(c.val_rmse_ridge_k1.iloc[0]) - 0.008, "ridge (not iterative): %.3f" % float(c.val_rmse_ridge_k1.iloc[0]), fontsize=6.2, color=MUTED, va="top")
+    for e, dx, dy in ((0, 6, -4), (sel, 4, 6), (2000, -18, 8)):
+        v = float(c[c.epoch == e].val_rmse.iloc[0])
+        mark(b, e, v, f"{v:.3f}", dx, dy, BLUE)
+    b.set_ylim(0.93, 1.34)
+    b.set_title("(b) TS3 mask only (illustrative): validation RMSE", fontsize=7, loc="left")
+    d.plot(g.epochs, g.val_rmse, color=PUR, lw=1.5, marker="o", ms=2.2)
+    d.axhline(ridge_pooled, color=MUTED, lw=0.9, ls="--")
+    d.text(0.02, ridge_pooled - 0.02, "ridge: %.3f" % ridge_pooled, fontsize=6.2, color=MUTED, va="top")
+    for e, dx, dy in ((0, 8, 0), (sel, -8, 8), (2000, -24, 1)):
+        v = float(g[g.epochs == e].val_rmse.iloc[0])
+        mark(d, e, v, f"{v:.3f}", dx, dy, PUR)
+    d.set_ylim(0.5, 1.33)
+    d.set_title("(c) all 14 masks, noise 0 and 0.5: the selection criterion", fontsize=7, loc="left")
+    d.text(sel * 1.15, 1.15, f"epoch {sel} chosen\n(minimum of c)", fontsize=6.4, color=ORANGE, fontweight="bold")
+    d.set_xlabel(f"epoch (learning rate η = {eta:g})", fontsize=7)
+    d.set_xticks([0, 1, 10, 30, 100, 1000])
+    d.set_xticklabels(["0", "1", "10", "30", "100", "1000"])
     _save(fig, "ieee_fig7_masked_curve.png")
+
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for f in (system, calibration, main_results, gate, live, sweeps, course, masked_curve):
+    for f in (architecture, calibration, main_results, gate, live, sweeps, course, masked_curve):
         f()
     print("wrote", ", ".join(sorted(p.name for p in OUT.glob("ieee_fig*.png"))))
 

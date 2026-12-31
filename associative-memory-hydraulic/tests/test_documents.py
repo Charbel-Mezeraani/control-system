@@ -11,7 +11,7 @@ DOCX = ROOT / "report" / "report.docx"
 PDF = ROOT / "report" / "report.pdf"
 PPTX = next((q for q in (ROOT / "slides" / "presentation_navy_final.pptx", ROOT / "slides" / "presentation ai based.pptx") if q.exists()), ROOT / "slides" / "presentation_navy_final.pptx")      # the builder writes the first name; the authors renamed their copy to the second
 PPTX = type(PPTX)(__import__("os").environ.get("DECK_PPTX", PPTX))      # QA hook: point the tests at a scratch build
-TITLE = "Associative Memory for Recovering Missing Hydraulic Sensor Readings"
+TITLE = "Memory Neural Networks for Missing Sensor Recovery in Hydraulic Control Systems"
 
 
 def _docx_xml():
@@ -22,22 +22,58 @@ def _docx_xml():
 @pytest.mark.skipif(not DOCX.exists(), reason="report.docx not built")
 def test_report_is_a_two_column_us_letter_document_with_the_title_and_figures():
     xml = _docx_xml()
-    assert xml.count('<w:cols w:num="2"') == 1                                   # the body is in two columns after the single-column title block
+    cols = [(re.findall(r'w:num="(\d)"', c) or ["1"])[0] for c in re.findall(r"<w:cols [^>]*>", xml)]
+    assert cols == ["1", "2", "1", "2"], cols      # one-column title, two columns, the full-width architecture figure, two columns again
     assert 'w:w="12240" w:h="15840"' in xml                                      # US Letter, as an IEEE conference paper
-    assert xml.count("<wp:inline") == 5                                          # system diagram, course check, gate calibration, gate results, exploratory learned-readout curve
+    assert xml.count("<wp:inline") == 3                                          # architecture, learning over epochs, gate calibration
     text = re.sub(r"<[^>]+>", "", xml)
     assert TITLE in text
     for leftover in ("[b]", "[/b]", "[i]", "[/i]", "‹", "›"):
         assert leftover not in text, leftover
     assert not re.search(r"\b(nan|None)\b", text)
-    for section in ("Introduction", "The Recovery Module, Block by Block", "One Measured Cycle, End to End", "Associative Memories and the Mask-Aware Extension", "Calibrating the Gate Without Hidden Readings",
-                    "Evidence About Recovery and the Decision", "Design Choices, Failure Handling and What Was Tested", "Limitations and Conclusion", "References"):
+    for section in ("Introduction", "System Architecture", "Constructing and Learning the Memory", "Recovering a New Missing Sensor", "A Measured Outage: Predicted, Then Revealed",
+                    "Results on Held-Out Cycles", "What we built and what it achieved", "Limitations and Conclusion", "References"):
         assert section.upper() in text.upper(), section
-    for block in ("Block 1:", "Block 2:", "Block 3:", "Block 4:", "Block 5:", "Blocks 6–7:", "Block 8:", "Blocks 9–10:"):             # every block has its card
-        assert block in text, block
-    for label in ("In → out.", "Stores/learns.", "Equation.", "Needed because", "Fails → handled."):
-        assert text.count(label) == 8, label
     assert "We do not claim" in text and "closed loop" in text and "real time" in text
+
+
+@pytest.mark.skipif(not DOCX.exists(), reason="report.docx not built")
+def test_the_report_says_what_was_trained_what_is_solved_at_run_time_and_who_decides():
+    text = re.sub(r"<[^>]+>", "", _docx_xml())
+    for needle in ("receives 26 numbers and predicts 2", "nine associations per mask", "W starts at zero", "solved afresh for every new cue", "not connection weights trained over epochs",
+                   "W does not change", "η = 0.1 and 30 epochs", "ridge remains the live estimator", "only the live method passes through the validity checks", "No test truth is used to generate either proposal",
+                   "the epoch was not chosen from that curve"):
+        assert needle in text, needle
+
+
+@pytest.mark.skipif(not DOCX.exists(), reason="report.docx not built")
+def test_the_report_shows_the_measured_values_both_estimates_and_both_errors_from_the_saved_model():
+    import sys
+    import numpy as np
+    sys.path[:0] = [str(ROOT / "src"), str(ROOT / "report")]
+    import walkthrough
+    from recovery import cycle_cue, learned_estimate, recover
+    model, X, _, _ = walkthrough.load()
+    text = re.sub(r"<[^>]+>", "", _docx_xml()).replace("−", "-")
+    for sensor, cycle in (("TS3", 405), ("PS4", 0)):
+        h = list(model.missing_features(sensor)[1])
+        truth = X[cycle][h]
+        cue = cycle_cue(X[cycle], h)
+        for est in (recover(model, cue, sensor).repaired[h], learned_estimate(model, cue, sensor).repaired[h]):
+            err = est - truth
+            for value in (f"{truth[0]:.4f}", f"{truth[1]:.4f}", f"{est[0]:.4f}", f"{est[1]:.4f}", f"{err[0]:+.4f}", f"{err[1]:+.4f}", f"{np.sqrt(np.mean((err / model.std[h]) ** 2)):.3f}"):
+                assert value in text, (sensor, value)
+
+
+@pytest.mark.skipif(not DOCX.exists(), reason="report.docx not built")
+def test_the_report_main_comparison_matches_the_saved_five_seed_results():
+    import pandas as pd
+    s = pd.read_csv(ROOT / "results" / "masked_learning_summary.csv")
+    text = re.sub(r"<[^>]+>", "", _docx_xml())
+    for method in ("masked_ridge", "lms_selected", "nearest_prototype", "pseudo_inverse", "zero_fill"):
+        for split, sigma in (("random", 0.0), ("grouped", 0.0), ("random", 0.5)):
+            r = s[(s.split == split) & (s.sigma == sigma) & (s.method == method)].iloc[0]
+            assert f"{r['mean']:.3f} ± {r['std']:.3f}" in text, (method, split, sigma)
 
 
 @pytest.mark.skipif(not PDF.exists(), reason="report.pdf not exported")
@@ -194,7 +230,7 @@ def test_the_report_states_the_precise_large_error_result_the_negative_mean_diag
                    "Norms of vectors do not add", "changes sign without shrinking"):
         assert needle in text, needle
     assert "diverge" not in text.lower()
-    assert "is impossible" not in text.split("A post-hoc, assumption-based screen")[1].split("Table V shows")[0] and "under either convention" not in text
+    assert "is impossible" not in text.split("A post-hoc, assumption-based screen")[1].split("What we built")[0] and "under either convention" not in text
 
 
 @pytest.mark.skipif(not (PPTX.exists() and BACKUP.exists()), reason="decks not built")
