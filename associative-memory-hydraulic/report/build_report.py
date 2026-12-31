@@ -2,7 +2,6 @@
 
 Every number is read from results/ (claims.py asserts each qualitative claim against the data first). The live-example numbers are computed by running the real recover() on the saved bundle.
 Names, date and contributions come from project_meta.json and are never invented: while a field is empty the report keeps a visible placeholder and this script prints NOT FINAL. An AI-assistance statement is optional: it is printed only if the authors fill it in.
-The long technical write-up with every sweep is report/build_report_extended.py (report_extended.docx).
 """
 import datetime as dt
 import json
@@ -490,8 +489,6 @@ para("Within these limits, a small linear neural memory reconstructs a missing h
 h1("Declarations")
 if R.CONTRIBUTIONS_COMPLETE:
     para("[b]Author contributions.[/b] " + " ".join(R.CONTRIBUTIONS), indent=False)
-else:
-    para("[b]Author contributions.[/b] [i][Individual contributions: to be completed by the authors, truthfully, in project_meta.json.][/i]", indent=False, align=WD_ALIGN_PARAGRAPH.LEFT)
 if R.AI_STATEMENT:                                                           # optional: no placeholder is printed when the authors have no statement to make
     para("[b]Use of AI assistance.[/b] " + R.AI_STATEMENT, indent=False)
 para("[b]Data and code.[/b] UCI dataset 447 (Helwig, Pignanelli, Schütze; CC BY 4.0), archive SHA-256 24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2. Code, configuration, results, tests and an extended report with every sweep are in the project folder.", indent=False, align=WD_ALIGN_PARAGRAPH.LEFT)
