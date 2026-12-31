@@ -1,4 +1,4 @@
-"""Builds report/report.docx: the eight-page, two-column, IEEE-style submission report. Run: python report/build_report.py   (then export to PDF and count the pages; see FINAL_QA_AND_HANDOFF.md)
+"""Builds report/report.docx: the eight-page, two-column, IEEE-style submission report. Run: python report/build_report.py   (then export to PDF with Word and count the pages)
 
 Every number is read from results/ (claims.py asserts each qualitative claim against the data first). The live-example numbers are computed by running the real recover() on the saved bundle.
 Names, date and contributions come from project_meta.json and are never invented: while a field is empty the report keeps a visible placeholder and this script prints NOT FINAL. An AI-assistance statement is optional: it is printed only if the authors fill it in.

@@ -114,7 +114,7 @@ check(abs(m1["error_correction"] - rank8_k1) < 0.01, "error correction after 200
 check(FAIL["norm_pinv_output"] < FAIL["norm_cue"] and FAIL["rmse_pinv_numerical_rank"] > 1.0 and FAIL["norm_cue"] > 2 * FAIL["median_norm_test_cycle"],
       "in the PS4 failure the projection does not increase the norm, removing the rounding direction does not remove the failure, and the cycle is far from typical")
 
-# ---- the accept/flag gate (Experiment A of EXPERIMENT_PLAN.md)
+# ---- the accept/flag gate
 G = lambda split, m, metric, k=1, sigma=0.0, keys="centroid", stat="mean": R.gate(split, keys, k, sigma, m, metric, stat)   # noqa: E731
 GATE_M = ["pseudo_inverse", "error_correction", "nearest_prototype", "masked_ridge"]
 for split in ("random", "grouped"):

@@ -1,4 +1,4 @@
-"""Accept/flag gate for recovered sensor features, and the key-choice comparison. Design fixed in EXPERIMENT_PLAN.md and config.json before these scores were computed.
+"""Accept/flag gate for recovered sensor features, and the key-choice comparison. Design fixed in config.json before these scores were computed.
 
 The question: when a known sensor is missing, can the SAME stored patterns also tell us that the cue is unlike anything stored, before the estimate is offered to a (proposed,
 never tested) supervisory system?

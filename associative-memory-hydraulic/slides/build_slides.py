@@ -1,14 +1,14 @@
 """Builds slides/presentation ai based.pptx (the authors' name for the final navy deck): the NAVY version of the 11-slide, 10:00 main talk (10 minutes with the live demo, well under 12:00).
-The earlier light version is slides/build_slides_light.py -> presentation.pptx (unchanged); the technical backup is slides/build_backup.py -> presentation_backup.pptx.
+The technical backup is slides/build_backup.py -> presentation_backup.pptx.
 Run: python slides/navy_figures.py && python slides/build_slides.py
 
 Every number comes from results/ through report/claims.py and report/livenums.py (qualitative claims are asserted against the data first); the diagrams and charts come from slides/navy_figures.py, drawn on
 the slide's own navy so no white rectangles appear. The builder checks that no text box is estimated to overflow and that every picture stays on the slide. Names and date come from
 project_meta.json and are never invented. The cover shows only the title, the subtitle, the names and a small conceptual node motif (the course line, the PENDING date box and the bottom scope sentence were removed by the authors on purpose).
 
-What is on the slides is only what can be explained aloud; derivations, qualifications, commands and fallback file names are in the speaker notes ("TECHNICAL POINTS AND IF ASKED") and in TECHNICAL_DEFENSE_GUIDE.md.
+What is on the slides is only what can be explained aloud; derivations, qualifications, commands and fallback file names are in the speaker notes ("TECHNICAL POINTS AND IF ASKED").
 
-Speaking route (Loutchiana: slides 1-6, Charbel: slides 7-11 and the live demo; the notes carry the same times; TECHNICAL_DEFENSE_GUIDE.md section 9 repeats this table and a test keeps them equal):
+Speaking route (Loutchiana: slides 1-6, Charbel: slides 7-11 and the live demo; the notes carry the same times):
    0:00 1 title  0:20 2 problem  1:00 3 solution  1:50 4 architecture  3:00 5 memory neural networks  4:00 6 mask-aware reconstruction   (Loutchiana)
    5:10 7 decision logic  6:00 8 simulation protocol  6:40 9 LIVE DEMO  8:15 10 evidence and failure  9:25 11 conclusion  -> 10:00   (Charbel)
 """
@@ -283,4 +283,4 @@ if K_.problems:
     sys.exit(1)
 out = Path(os.environ["DECK_OUT"]) if os.environ.get("DECK_OUT") else HERE / OUT_NAME
 prs.save(out)
-print("wrote", out, "|", len(prs.slides), "slides (navy main talk; light version: slides/build_slides_light.py; backup: slides/build_backup.py)")
+print("wrote", out, "|", len(prs.slides), "slides (navy main talk; backup: slides/build_backup.py)")

@@ -43,7 +43,7 @@ from selective import calibrate_threshold, nearest_score
 
 UNITS = {**{f"PS{i}": "bar" for i in range(1, 7)}, "EPS1": "W", "FS1": "l/min", "FS2": "l/min", **{f"TS{i}": "°C" for i in range(1, 5)}, "VS1": "mm/s"}
 MAX_VALIDATED_MISSING = 2          # the gate threshold, lambda and every reported result refer to one or two missing sensors
-# POST-HOC, ASSUMPTION-BASED, EXPLORATORY (noticed by examining test outcomes; see TECHNICAL_DEFENSE_GUIDE.md). The floor assumes that a pressure in bar is a GAUGE reading referenced to STANDARD
+# POST-HOC, ASSUMPTION-BASED, EXPLORATORY (noticed by examining test outcomes). The floor assumes that a pressure in bar is a GAUGE reading referenced to STANDARD
 # atmosphere (1.01325 bar): a perfect vacuum would then read -1.01325 bar. This is NOT a guaranteed physical limit: (a) the dataset documentation says only "Pressure, bar" and does not say whether
 # PS4 is gauge or absolute; (b) a gauge sensor references the LOCAL ambient pressure, which varies by a few percent; (c) if the sensor is absolute, the true floor is 0 and values between this floor
 # and 0 are impossible but are NOT flagged; (d) the documentation gives no range and no explanation of PS4's exact zeros. The rule only flags estimates that would need a vacuum deeper than the

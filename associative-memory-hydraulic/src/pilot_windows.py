@@ -1,4 +1,4 @@
-"""10-second window pilot, exactly as fixed in PILOT_10S_PLAN.md (written before any pilot number existed).
+"""10-second window pilot, exactly as fixed before any pilot number existed.
 
     python src/pilot_windows.py             # builds data/processed/windows10s.npz from the raw files (about 1-2 minutes), evaluates, writes results/pilot10s_*.csv and pilot10s_verdict.json
 
