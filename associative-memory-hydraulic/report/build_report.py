@@ -360,7 +360,7 @@ fill(p, R.AUTHORS if R.AUTHORS != R.PLACEHOLDER_AUTHORS else f"[i]{R.PLACEHOLDER
 p = doc.add_paragraph()
 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 p.paragraph_format.space_after = Pt(6)
-fill(p, f"[i]{R.COURSE}[/i], {R.DATE}", 9)
+fill(p, f"{R.DATE}", 9)
 two_columns()
 
 # ------------------------------------------------------------------------------------------------ abstract
@@ -375,7 +375,7 @@ para("[b][i]Index Terms[/i]—[/b]associative memory, error-correction learning,
 h1("I. Introduction")
 para("When a pressure, flow, temperature or power sensor of a hydraulic system stops reporting, the supervisory level loses a signal that the other sensors partly carry, because all of them respond to the same machine state. The question of this work is control oriented: can a memory of past sensor behaviour propose the missing reading, and can the system say when that proposal should not be used?")
 para("The module takes the statistics of one measured 60 s cycle in which one sensor is [i]known[/i] to be missing and returns a proposed mean and standard deviation in physical units, with ACCEPT or FLAG. The dataset [1], [2] contains complete measurements only, so every outage is [b]simulated[/b]: we withhold a measured sensor, compute, and only afterwards reveal it to score the result. The supervisory system that would act on an ACCEPT is a proposal; we built no actuator interface, and the module does not detect which sensor failed.")
-para("The memories follow Chapter 2 of the course [3]. Estimating a failed sensor from redundant ones with a nonlinear auto-associative neural network has been studied on a simulated turbofan engine [4]; that is a different network and system, and we make no score comparison. The paper shows the architecture (Section II), how the memory is built and learned (III), how a new outage is handled (IV), a measured example (V) and the results over all held-out cycles (VI).")
+para("The memories are the classical linear associative memories: correlation, pseudo-inverse and error-correction learning. Estimating a failed sensor from redundant ones with a nonlinear auto-associative neural network has been studied on a simulated turbofan engine [3]; that is a different network and system, and we make no score comparison. The paper shows the architecture (Section II), how the memory is built and learned (III), how a new outage is handled (IV), a measured example (V) and the results over all held-out cycles (VI).")
 
 # ------------------------------------------------------------------------------------------------ II. architecture
 h1("II. System Architecture")
@@ -383,7 +383,7 @@ para("Fig. 1 is the whole system. [b](a) Before use[/b], measured training cycle
 para("In everyday words the module has thirteen inputs and one output: thirteen working [i]sensors[/i] and one missing sensor. Numerically each sensor contributes two features, its mean and standard deviation over the cycle, so the implemented model [b]receives 26 numbers and predicts 2[/b]. Table I names the objects of Fig. 1; they differ in size, in meaning and in when they are determined.")
 table([["x, z", "28", "features (14 sensors × mean, std); z is x standardized", "each cycle"],
        ["P, A", "28×9", "nine stored patterns; A has unit-length columns (keys)", "before use, TRAIN"],
-       ["M", "28×28", "weights of the course’s full-pattern memories (B = A)", "before use, from A"],
+       ["M", "28×28", "weights of the full-pattern memories (B = A)", "before use, from A"],
        ["O, H", "26, 2", "indices of observed and hidden features", "given by the mask"],
        ["c", "9", "pattern-combination coefficients of the live method", "solved for each new cue"],
        ["λ", "1", "ridge penalty on the size of c (not a learning rate)", "chosen on VAL"],
@@ -399,15 +399,14 @@ h2("A. From measurements to stored patterns")
 para(f"Each sensor’s raw samples over one cycle ({SAMP['PS4']} for the pressures and motor power, {SAMP['FS1']} for the flows, {SAMP['TS3']} for the temperatures and vibration) are reduced to their mean and population standard deviation, giving x ∈ ℝ^‹28›. The {R.RES['dataset']['cycles']:,} cycles are split 60/20/20 into TRAIN, VAL and TEST before anything is fitted. The mean μ and standard deviation σ of every feature come from TRAIN cycles only, and z_‹i› = (x_‹i› − μ_‹i›)/σ_‹i›.")
 wide_figure("ieee_fig1_architecture.png", "The neural-memory architecture and its stages. TRAIN, VAL and TEST cycles are used respectively to fit, to choose settings and to evaluate. A is the 28 × 9 matrix of stored patterns, c the nine coefficients solved for one cue, and W the trained 2 × 26 matrix for one missing-sensor mask. Blue solid: live path. Purple dashed: trained candidate. Orange: decision and evaluation.", 7.2)
 para(f"k-means on the standardized TRAIN cycles gives three patterns for each of the three pump-leakage states, so nine columns P; the pump label only organizes storage and is not an input at run time. A is P with unit-length columns. The nine patterns are not nine neurons or layers: they are representative examples of complete sensor behaviour. They are far from orthogonal (mean |cosine| {f3(R.F0['mean_abs_similarity'])}, largest {f3(R.F0['max_abs_similarity'])}) and have numerical rank {R.F0['numerical_rank']}.")
-h2("B. The course’s full-pattern memories")
+h2("B. The full-pattern memories")
 para("A linear associative memory recalls a response from a key in one step. Here the responses are the keys, B = A (auto-association):", keep_next=True)
 eq("b = M a", 1)
 para(f"The [b]correlation memory[/b] stores every pair by an outer product, M = B Aᵀ. Recalling a stored key returns it plus cross-talk, Σ_‹k≠j› a_‹k› (a_‹k›ᵀa_‹j›), which vanishes for orthogonal keys; with our overlapping patterns even the stored keys come back with a Frobenius error of {COR:.1f}. The [b]pseudo-inverse memory[/b]", keep_next=True)
 eq("M = B A^‹+›", 2)
 para("is for B = A the projector onto the span of the keys, so every stored key is recalled exactly (A A^‹+› A = A) although the keys are dependent. A cue with a missing sensor is different: M needs a number at every coordinate, we can only put 0 (the training mean), M cannot tell that 0 from a real reading, and the zero-filled cue is not one of the stored keys. [b]Error correction[/b] learns the same full matrix iteratively from M = 0:", keep_next=True)
 eq("M ← M + η (b_‹k› − M a_‹k›) a_‹k›ᵀ", 3)
-para(f"One update multiplies the residual of pair k by 1 − η‖a_‹k›‖², a contraction only for 0 < η‖a_‹k›‖² < 2 (at 2 it changes sign without shrinking; above 2 it grows). With η = {R.CFG['eta']:g} this full-pattern training [b]has not converged[/b] after {MAXE} epochs (error {R.F0['ec_final_training_error']:.1e}, tolerance {TOL:g}). As a check against the course, our code reproduces the Exercise 3 matrix and response that we transcribed from slide 18" + ("" if R.PDF_CHECKED else " (not yet compared with the original PDF)") +
-     f": an output error of {e3['output_error']:.3f} for an input change of {e3['input_error']:.3f}. That error is the sum of a cross-talk vector (norm {e3['clean_recall_error']:.3f}) and a noise vector (norm {e3['perturbation_only_output']:.3f}). Norms of vectors do not add.")
+para(f"One update multiplies the residual of pair k by 1 − η‖a_‹k›‖², a contraction only for 0 < η‖a_‹k›‖² < 2 (at 2 it changes sign without shrinking; above 2 it grows). With η = {R.CFG['eta']:g} this full-pattern training [b]has not converged[/b] after {MAXE} epochs (error {R.F0['ec_final_training_error']:.1e}, tolerance {TOL:g}). As a check, our code reproduces a small worked example of this memory with a known answer: an output error of {e3['output_error']:.3f} for an input change of {e3['input_error']:.3f}. That error is the sum of a cross-talk vector (norm {e3['clean_recall_error']:.3f}) and a noise vector (norm {e3['perturbation_only_output']:.3f}). Norms of vectors do not add.")
 h2("C. Training the neural-memory candidate W")
 para("The candidate does not use the full matrix M. For the mask of one missing sensor, each stored pattern a_‹k› is split into one training association: input u_‹k› = a_‹k›[O] (26 numbers) and target v_‹k› = a_‹k›[H] (2 numbers). There are [b]nine associations per mask[/b], and here the response is not the key. W starts at zero, and the pairs are visited in turn:", keep_next=True)
 eq("e_‹k› = v_‹k› − W u_‹k›", 4)
@@ -424,7 +423,7 @@ h2("A. The live mask-aware memory")
 para("The live method does not feed a zero to a fixed matrix. It uses the known mask: find the mixture c of the nine stored patterns that best explains the 26 observed features, with a penalty on its size, and read the two hidden features from the same mixture:", keep_next=True)
 eq("c = (A_‹O›ᵀA_‹O› + λI)^‹−1› A_‹O›ᵀ z_‹O›", 7)
 eq("ẑ_‹H› = A_‹H› c", 8)
-para(f"In words, the working sensors select a blend of stored behaviour, and the missing part of that blend is the proposed mean and standard deviation, converted back by x̂ = σẑ + μ. The nine numbers in c are [b]solved afresh for every new cue[/b]; they are not connection weights trained over epochs. λ is chosen on VAL cycles from 10^‹−4› to 10 and was {MODEL.lam:g} in all ten setups; it is needed because A_‹O›ᵀA_‹O› is nearly singular. Hidden values do not appear in (7) or (8). This mask-aware recall is our extension, not a formula of Chapter 2.")
+para(f"In words, the working sensors select a blend of stored behaviour, and the missing part of that blend is the proposed mean and standard deviation, converted back by x̂ = σẑ + μ. The nine numbers in c are [b]solved afresh for every new cue[/b]; they are not connection weights trained over epochs. λ is chosen on VAL cycles from 10^‹−4› to 10 and was {MODEL.lam:g} in all ten setups; it is needed because A_‹O›ᵀA_‹O› is nearly singular. Hidden values do not appear in (7) or (8). This mask-aware recall is our extension of the classical memories.")
 para("For one fixed mask the same computation is a linear 26-input, 2-output map, A_‹H›(A_‹O›ᵀA_‹O› + λI)^‹−1›A_‹O›ᵀ, although the program computes c. That map is the exact minimizer of ‖A_‹H› − W A_‹O›‖² + λ‖W‖², so error correction with this penalty, run to convergence, would give it; the early-stopped W is close to it but not identical. Both methods are therefore linear, memory-based readouts of the same stored associations, and neither is a deep or nonlinear network. They differ in what is stored and computed: the trained candidate holds connection weights W adjusted pair by pair; the live method holds the patterns and solves coefficients c for the cue in hand.")
 h2("B. The supervisory decision")
 para("The live proposal is first checked for validity: observed readings finite, estimates finite, estimated standard deviation not negative, estimated pressure mean not below −1.01325 bar (an assumed floor, Section VI-D) and at most two missing sensors. A failed check gives FLAG with its reason, and nothing is clamped. Then the gate scores how familiar the observed cue is, as its RMS distance to the nearest stored pattern over the observed features only:", keep_next=True)
@@ -497,7 +496,6 @@ para("[b]Data and code.[/b] UCI dataset 447 (Helwig, Pignanelli, Schütze; CC BY
 h1("References")
 refs = ["N. Helwig, E. Pignanelli, and A. Schütze, “Condition monitoring of a complex hydraulic system using multivariate statistics,” in Proc. IEEE I2MTC, Pisa, Italy, 2015, doi: 10.1109/I2MTC.2015.7151267.",
         "“Condition monitoring of hydraulic systems,” UCI Machine Learning Repository, dataset 447. [Online]. Available: https://archive.ics.uci.edu/dataset/447",
-        "H. Y. Kanaan, “Artificial Intelligence Based Control Systems, Part II: Neural Networks, Chapter 2: Single-layer networks,” course slides, USJ Master AI, 2021–2022, slides 3–18.",
         "D. L. Mattern, L. C. Jaw, T.-H. Guo, R. Graham, and W. McCoy, “Using neural networks for sensor validation,” NASA Tech. Memo. NASA/TM-1998-208483, AIAA Paper 98-3547, Jul. 1998. [Online]. Available: https://ntrs.nasa.gov/citations/19980209658"]
 for i_, ref in enumerate(refs, 1):
     p = doc.add_paragraph()

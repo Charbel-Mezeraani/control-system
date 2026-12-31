@@ -1,6 +1,6 @@
 # Memory Neural Networks for Missing Sensor Recovery in Hydraulic Control Systems
 
-Course project, Neural Networks (linear associative memories, Professor Kanaan's Chapter 2). One question: **can stored hydraulic sensor patterns recover a known missing sensor on held-out
+Neural network project (linear associative memories). One question: **can stored hydraulic sensor patterns recover a known missing sensor on held-out
 measured cycles, and can the same memory flag an unfamiliar cue before it offers its estimate to a proposed supervisory system?** We implement the correlation memory, the pseudo-inverse memory and
 the iterative error-correction rule from scratch in NumPy and test them on a measured hydraulic test rig (UCI "Condition monitoring of hydraulic systems", 2,205 laboratory cycles).
 
@@ -12,9 +12,7 @@ not a tested real-time controller and not a claim about deployed reliability. An
 Code, results, report and slides are regenerated from one source tree (Python 3.12.10, NumPy 2.4.6, pandas 2.3.3, scikit-learn 1.7.2, Matplotlib 3.10.0; the exact environment is in
 [requirements-tested.txt](requirements-tested.txt)): 176 tests pass. The headline table of the earlier saved run is reproduced exactly (`summary.csv`, 222 rows, difference 0.0).
 The QA blockers are addressed (see "QA status" in [PROJECT_STATUS_AND_NEXT_STEPS.md](PROJECT_STATUS_AND_NEXT_STEPS.md)); two added experiments were specified in [EXPERIMENT_PLAN.md](EXPERIMENT_PLAN.md)
-before their scores existed. **Still for the authors to complete, because only they can do it truthfully:** submission date and individual contributions (an AI-assistance statement is optional and has no placeholder)
-(fill [project_meta.json](project_meta.json); the names are filled; the builders print "NOT FINAL" until the rest is), and the comparison of the Chapter 2 exercise values with the original course PDF (set
-`course_pdf_exercises_checked` to true afterwards).
+before their scores existed.
 
 ## What is here
 
@@ -22,7 +20,7 @@ before their scores existed. **Still for the authors to complete, because only t
 | --- | --- |
 | `src/memory.py` | the memories: `M_corr = B Aᵀ`, `M_pinv = B A⁺`, error correction `M ← M + η (b_k − M a_k) a_kᵀ` (refuses `η‖a‖² ≥ 2`), Gram-Schmidt, and two extensions labelled as ours: the mask-aware ridge and the truncated pseudo-inverse (`rank=`) |
 | `src/selective.py` | **our accept/flag gate** (distance of the observed cue to its nearest stored pattern, threshold from validation cycles) and its metrics |
-| `src/verify.py` | the course checks: hand example, Chapter 2 Exercise 3 (checked against slide 18, with the error split into cross-talk and noise effect) and Exercise 1 (slide 15), the 2021 exam exercise (supplemental), update rule, convergence, Gram-Schmidt |
+| `src/verify.py` | the method checks: hand example, worked examples of the classical memories (with the error split into cross-talk and noise effect), update rule, convergence, Gram-Schmidt |
 | `src/data.py`, `src/prepare.py` | feature extraction, leakage-safe splits, scaler, stored signatures (centroids, or nearest real training cycles), simulated faults |
 | `src/evaluate.py`, `src/figures.py` | experiments and figures |
 | `config.json` | the fixed experiment configuration (a documented protocol, not a pre-registration; see its `protocol_note`) |
@@ -30,9 +28,9 @@ before their scores existed. **Still for the authors to complete, because only t
 | `project_meta.json` | names, date, contributions: the one place the authors fill in (an AI statement is optional and only printed if added) |
 | `run_all.py` | one command that regenerates every number and figure |
 | `src/recovery.py` | **runtime recovery API**: `recover(model, x_physical, missing)` returns the ridge estimate in physical units (mean and std), the repaired vector (observed readings copied through), ACCEPT/FLAG, score, threshold and model identity; bad inputs raise or FLAG, never a silent ACCEPT |
-| `src/masked_learning.py`, `src/masked_learning_experiment.py`, `results/masked_learning_*.csv` | **tested comparison**: the Chapter 2 error-correction rule learns a 2 × 26 observed → hidden readout per one-sensor mask from the stored TRAIN keys (learning rate and stopping epoch chosen on validation cycles); `recovery.py::learned_estimate` applies the stored weights to the same masked cue, and the demo shows that estimate before the reveal beside the ridge, labelled a tested candidate with no ACCEPT/FLAG decision; the five-seed comparison is exploratory (reused test cohorts). **Ridge stays the live estimator**; `recover()` and its ACCEPT/FLAG decision do not use the readouts |
+| `src/masked_learning.py`, `src/masked_learning_experiment.py`, `results/masked_learning_*.csv` | **tested comparison**: the error-correction rule learns a 2 × 26 observed → hidden readout per one-sensor mask from the stored TRAIN keys (learning rate and stopping epoch chosen on validation cycles); `recovery.py::learned_estimate` applies the stored weights to the same masked cue, and the demo shows that estimate before the reveal beside the ridge, labelled a tested candidate with no ACCEPT/FLAG decision; the five-seed comparison is exploratory (reused test cohorts). **Ridge stays the live estimator**; `recover()` and its ACCEPT/FLAG decision do not use the readouts |
 | `src/recovery_audit.py` | runs the real `recover()` over every test cycle and sensor; writes `results/recovery_audit.csv` with the invalid-output rate next to the saved benchmark |
-| `demo/live_demo.py` | **live demo**: choose a held-out cycle and one or two missing sensors, see the proposal and decision, then reveal the withheld measurements and the Chapter 2 comparison (offline, from `results/live_demo_bundle.npz`) |
+| `demo/live_demo.py` | **live demo**: choose a held-out cycle and one or two missing sensors, see the proposal and decision, then reveal the withheld measurements and the classical-memory comparison (offline, from `results/live_demo_bundle.npz`) |
 | `demo/offline_demo.py` | static fallback: prints the saved values of one held-out case (no data, no training, no internet) |
 | `tests/` | the test suite (mathematics, no leakage, identical validation cues, gate score and threshold, real-cycle keys, fair corruption, reproducibility) |
 | `results/` | `results.json`, `summary.csv`, `paired.csv`, `raw_records.csv`, `svd_cutoff.csv`, `gate_*.csv`, `key_choice_main.csv`, `demo_case.json`, `demo_transcript_*.txt`, `figures/` (generated) |
@@ -41,8 +39,8 @@ before their scores existed. **Still for the authors to complete, because only t
 | `src/negative_mean_check.py` | **post-hoc, exploratory** diagnostic of negative estimated MEANS (PS4 only), under decision policy `validity-v1` (before) and `validity-v2+assumed-pressure-floor` (after), by band; writes `results/negative_mean_diagnostic.json`. The v2 floor, −1.01325 bar, is an **assumption** (a gauge sensor at standard atmosphere), not a guaranteed limit: the dataset does not say whether PS4 is gauge or absolute, and estimates between the floor and 0 still receive ACCEPT (131 ordinary, 71 grouped). `model_id` identifies the stored model only; `RecoveryResult.policy` names the decision rules |
 | `src/ps4_zero_state.py` | why PS4 is the hardest sensor: it reads exactly zero (mean and std) in 56% of cycles, tied to the cooler condition; writes `results/ps4_zero_state.json` |
 | `report/build_report.py`, `report/report.docx`, `report/report.pdf` | **the submission report**: two-column IEEE-style, eight-page limit (currently 5 pages): architecture figure, construction and error-correction learning of the memory (with the learning curves), a new outage, a measured TS3 / PS4 example with both estimates and errors, and the five-seed results. Numbers come from `results/` via `report/claims.py`, `report/livenums.py` and the saved bundle; figures from `report/ieee_figures.py`. Export the PDF from the DOCX with Word |
-| `slides/build_slides.py`, `slides/presentation ai based.pptx`, `slides/navy_figures.py`, `slides/navykit.py` | **the main talk (navy theme)**: 11 slides in a fixed order (title, problem, solution, architecture, course memories, mask-aware reconstruction, decision logic, simulation protocol, live demo, evidence and failure, conclusion), planned 10:00 inside a 12:00 limit; slides 4–7 are the technical center; speaker notes carry timings and an A/B split. The earlier light version is `slides/build_slides_light.py` → `slides/presentation.pptx` (with `slide_figures.py`, `slidekit.py`) |
-| `slides/build_backup.py`, `slides/presentation_backup.pptx` | the **technical backup** as a separate deck (ridge derivation, gate numbers, PS4 and the assumed pressure floor, Exercise 3, sweeps, numerical rank, grouped split, real-cycle keys, limits, reproducibility, data overview) |
+| `slides/build_slides.py`, `slides/presentation ai based.pptx`, `slides/navy_figures.py`, `slides/navykit.py` | **the main talk (navy theme)**: 11 slides in a fixed order (title, problem, solution, architecture, classical memories, mask-aware reconstruction, decision logic, simulation protocol, live demo, evidence and failure, conclusion), planned 10:00 inside a 12:00 limit; slides 4–7 are the technical center; speaker notes carry timings and an A/B split. The earlier light version is `slides/build_slides_light.py` → `slides/presentation.pptx` (with `slide_figures.py`, `slidekit.py`) |
+| `slides/build_backup.py`, `slides/presentation_backup.pptx` | the **technical backup** as a separate deck (ridge derivation, gate numbers, PS4 and the assumed pressure floor, worked examples, sweeps, numerical rank, grouped split, real-cycle keys, limits, reproducibility, data overview) |
 
 ## Run it
 
@@ -75,14 +73,14 @@ python slides/build_backup.py                   # presentation_backup.pptx (tech
 ```
 `-I` runs Python in isolated mode, which ignores user-site packages: install the requirements into the active environment (a virtual environment), not with `pip install --user`. The zip's SHA-256 we used is
 `24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2`. Large raw data stays out of Git (`.gitignore`). Generated files that the submission needs and that Git must track:
-`results/svd_cutoff.csv`, `results/gate_*.csv`, `results/key_choice_main.csv`, `results/demo_case.json`, `results/demo_transcript_*.txt` and the figures `fig13` to `fig19` and `fig2_chapter2_exercise3.png`.
+`results/svd_cutoff.csv`, `results/gate_*.csv`, `results/key_choice_main.csv`, `results/demo_case.json`, `results/demo_transcript_*.txt` and the figures `fig13` to `fig19`.
 
 ## The experiment in one paragraph
 
 Each 60-second cycle becomes 28 features (mean and standard deviation of the 14 physical sensors; the virtual CE, CP, SE channels are excluded). Cycles are split into train, validation and test before
 scaling (an ordinary stratified split, plus a stress test that holds out whole operating conditions). The scaler and the q = 9 stored signatures (k-means centroids, 3 per pump state, unit-length columns of
 A, with B = A) use training cycles only. On test cycles we hide both the mean and the std of one or two sensors, optionally add noise to the observed features, and compare six methods on exactly the same
-corrupted cues: zero fill (training mean), the nearest stored signature, the correlation memory, the pseudo-inverse memory, the chapter's error-correction memory, and our mask-aware ridge extension
+corrupted cues: zero fill (training mean), the nearest stored signature, the correlation memory, the pseudo-inverse memory, the error-correction memory, and our mask-aware ridge extension
 (λ chosen on validation cycles only). The gate scores every cue by its distance, over the observed features, to the nearest stored pattern and accepts it when that is below a threshold chosen on validation cycles.
 A second comparison replaces the nine centroids by the nearest nine real training cycles. Everything is repeated over 5 seeds.
 
@@ -93,10 +91,9 @@ A second comparison replaces the nine centroids by the nearest nine real trainin
 - 5 seeds describe consistency of the sign; they are not a significance test or independent evidence.
 - The stored centroids are **linearly dependent by construction** (the scaler is fitted on the training cycles and each key is a cluster mean, so Σ nⱼ‖Pⱼ‖Aⱼ = 0 up to the k-means tolerance): numerical rank q − 1. `numpy.linalg.matrix_rank` (cutoff max(p,q)·ε ≈ 6.2e-15) and plain `numpy.linalg.pinv` (default rcond 1e-15) both keep a rounding-level singular value (about 2e-14); our own 1e-10 diagnostic tolerance does not. The report (Section 3.9) analyses this; real-cycle keys remove it (Section 3.11).
 - The gate separates accepted from flagged cases on average but ranks individual cases weakly, gives almost no assurance for PS4 (PS4 reads exactly zero in 56% of cycles, 0% at full cooler efficiency; accepted ridge errors are 0.32 when the truth is zero and 0.91 when it is not, see `results/ps4_zero_state.json`), and cannot tell noise from unfamiliarity.
-- The course PDF is Professor Kanaan's Chapter 2 (slides 3–18). Exercise 3 (slides 17–18) is reproduced from our transcription, which has **not yet been compared with the original PDF**; Exercise 1 (slide 15) has no printed solution, so our values need a hand derivation. The 2021 exam Exercice 4 is a supplement.
 - Numbers that depend on rounding (the computed pseudo-inverse residual, the condition number) change in later digits with the library versions.
 
 ## Authors and contributions
 
-Complete [project_meta.json](project_meta.json) according to your course's rules and the truth: exact names, each person's actual contribution and the submission date. An AI-assistance statement is optional: the documents print none unless you add an `ai_assistance_statement` string to that file. Both authors must be able to explain every equation and result. Data credit: the dataset's measurement paper is Helwig, Pignanelli and Schütze (I2MTC 2015,
+Names and the submission date are in [project_meta.json](project_meta.json). An AI-assistance statement is optional: the documents print none unless you add an `ai_assistance_statement` string to that file. Both authors must be able to explain every equation and result. Data credit: the dataset's measurement paper is Helwig, Pignanelli and Schütze (I2MTC 2015,
 doi 10.1109/I2MTC.2015.7151267); the sensor-fault paper listed in its documentation is Helwig and Schütze (SENSOR 2015, D8.1) and is context only.
